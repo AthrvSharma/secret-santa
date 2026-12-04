@@ -1,5 +1,5 @@
 import crypto from "node:crypto";
-import { getCurrentUser } from "@/lib/auth";
+import { getCurrentUser, isAdminUser } from "@/lib/auth";
 import { getDb } from "@/lib/db";
 import { generateSecretSantaAssignments } from "@/lib/assigner";
 import {
@@ -23,6 +23,12 @@ export async function POST(
   if (!user) {
     return noStoreJson({ error: "Unauthorized" }, { status: 401 });
   }
+  if (!isAdminUser(user)) {
+    return noStoreJson(
+      { error: "Only the Atelier Admin can trigger the Secret Santa draw." },
+      { status: 403 }
+    );
+  }
 
   const limit = checkRateLimit(`draw:${user.id}`, 30, 60 * 60_000);
   if (!limit.allowed) {
@@ -45,14 +51,6 @@ export async function POST(
 
       if (!group) {
         return { status: 404 as const, payload: { error: "Group not found" } };
-      }
-      if (group.host_user_id !== user.id) {
-        return {
-          status: 403 as const,
-          payload: {
-            error: "Only the circle host can trigger the random Secret Santa draw.",
-          },
-        };
       }
       if (group.draw_status === "drawn") {
         return {
@@ -142,6 +140,12 @@ export async function DELETE(
   if (!user) {
     return noStoreJson({ error: "Unauthorized" }, { status: 401 });
   }
+  if (!isAdminUser(user)) {
+    return noStoreJson(
+      { error: "Only the Atelier Admin can reset the draw." },
+      { status: 403 }
+    );
+  }
 
   const limit = checkRateLimit(`draw-reset:${user.id}`, 30, 60 * 60_000);
   if (!limit.allowed) {
@@ -159,12 +163,6 @@ export async function DELETE(
 
     if (!group) {
       return { status: 404 as const, payload: { error: "Group not found" } };
-    }
-    if (group.host_user_id !== user.id) {
-      return {
-        status: 403 as const,
-        payload: { error: "Only the circle host can reset the draw." },
-      };
     }
 
     await tx.execute("DELETE FROM assignments WHERE group_id = $1", [groupId]);

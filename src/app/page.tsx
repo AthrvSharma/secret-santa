@@ -1,5 +1,10 @@
-import { getCurrentUser } from "@/lib/auth";
-import { getGroupWorkspace, getUserGroups } from "@/lib/queries";
+import { getCurrentUser, isAdminUser } from "@/lib/auth";
+import {
+  getAdminOverview,
+  getAvailableAdminCircles,
+  getGroupWorkspace,
+  getUserGroups,
+} from "@/lib/queries";
 import { LandingScreen } from "@/components/LandingScreen";
 import { WorkspaceClient } from "@/components/WorkspaceClient";
 
@@ -15,7 +20,12 @@ export default async function HomePage({
     return <LandingScreen isAuthenticated={false} />;
   }
 
-  const groups = await getUserGroups(user.id);
+  const isAdmin = isAdminUser(user);
+  const [groups, availableAdminCircles, adminOverview] = await Promise.all([
+    getUserGroups(user.id),
+    getAvailableAdminCircles(user.id),
+    isAdmin ? getAdminOverview(user.id) : Promise.resolve(null),
+  ]);
   const { group: requestedGroupId, tab } = await searchParams;
 
   const activeGroupId =
@@ -26,7 +36,10 @@ export default async function HomePage({
     : null;
 
   const validTab =
-    tab === "circle" || tab === "wishlist" || tab === "reveal"
+    tab === "circle" ||
+    tab === "wishlist" ||
+    tab === "reveal" ||
+    (isAdmin && tab === "admin")
       ? tab
       : undefined;
 
@@ -34,6 +47,8 @@ export default async function HomePage({
     <WorkspaceClient
       user={user}
       initialGroups={groups}
+      initialAvailableAdminCircles={availableAdminCircles}
+      initialAdminOverview={adminOverview}
       initialActiveGroupId={activeGroupId}
       initialWorkspace={initialWorkspace}
       initialTab={validTab}

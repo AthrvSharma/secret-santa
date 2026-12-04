@@ -1,5 +1,5 @@
 import crypto from "node:crypto";
-import { getCurrentUser } from "@/lib/auth";
+import { getCurrentUser, isAdminUser } from "@/lib/auth";
 import { getDb } from "@/lib/db";
 import {
   checkRateLimit,
@@ -20,6 +20,12 @@ export async function POST(
   const user = await getCurrentUser();
   if (!user) {
     return noStoreJson({ error: "Unauthorized" }, { status: 401 });
+  }
+  if (!isAdminUser(user)) {
+    return noStoreJson(
+      { error: "Only the Atelier Admin can manage exclusion rules." },
+      { status: 403 }
+    );
   }
 
   const limit = checkRateLimit(`exclusion:${user.id}`, 60, 60_000);
@@ -59,12 +65,6 @@ export async function POST(
 
     if (!group) {
       return { status: 404 as const, payload: { error: "Group not found" } };
-    }
-    if (group.host_user_id !== user.id) {
-      return {
-        status: 403 as const,
-        payload: { error: "Only the circle host can manage exclusion rules." },
-      };
     }
     if (group.draw_status === "drawn") {
       return {
@@ -110,6 +110,9 @@ export async function DELETE(
   if (!user) {
     return noStoreJson({ error: "Unauthorized" }, { status: 401 });
   }
+  if (!isAdminUser(user)) {
+    return noStoreJson({ error: "Forbidden" }, { status: 403 });
+  }
 
   const limit = checkRateLimit(`exclusion-del:${user.id}`, 60, 60_000);
   if (!limit.allowed) {
@@ -129,8 +132,8 @@ export async function DELETE(
     [groupId]
   );
 
-  if (!group || group.host_user_id !== user.id) {
-    return noStoreJson({ error: "Forbidden" }, { status: 403 });
+  if (!group) {
+    return noStoreJson({ error: "Group not found" }, { status: 404 });
   }
   if (group.draw_status === "drawn") {
     return noStoreJson(

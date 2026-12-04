@@ -144,6 +144,13 @@ export async function clearSessionCookie() {
 
 export { parsePreferences };
 
+export function isAdminUser(
+  user: Pick<PublicUser, "id" | "role" | "isAdmin"> | null | undefined
+): boolean {
+  if (!user) return false;
+  return Boolean(user.isAdmin || user.role === "admin" || user.id === "admin");
+}
+
 export async function getCurrentUser(): Promise<PublicUser | null> {
   const store = await cookies();
   const token = store.get(SESSION_COOKIE)?.value;
@@ -170,8 +177,9 @@ export async function getCurrentUser(): Promise<PublicUser | null> {
       avatar_color: string;
       bio_preferences: string;
       token_version: number;
+      role: string | null;
     }>(
-      "SELECT id, name, email, avatar_color, bio_preferences, token_version FROM users WHERE id = $1",
+      "SELECT id, name, email, avatar_color, bio_preferences, token_version, role FROM users WHERE id = $1",
       [parsed.uid]
     );
 
@@ -184,12 +192,15 @@ export async function getCurrentUser(): Promise<PublicUser | null> {
       return null;
     }
 
+    const isAdmin = row.role === "admin" || row.id === "admin";
     return {
       id: row.id,
       name: row.name,
       email: row.email,
       avatarColor: row.avatar_color,
       preferences: parsePreferences(row.bio_preferences),
+      role: isAdmin ? "admin" : "member",
+      isAdmin,
     };
   } catch {
     return null;

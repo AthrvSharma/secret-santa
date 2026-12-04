@@ -26,7 +26,10 @@ export async function POST(req: Request) {
     return rateLimitResponse(limit.retryAfterSec);
   }
 
-  const parsed = await parseJsonBody<{ inviteCode?: string }>(req, 8 * 1024);
+  const parsed = await parseJsonBody<{ inviteCode?: string; groupId?: string }>(
+    req,
+    8 * 1024
+  );
   if (!parsed.ok) return parsed.error;
 
   try {
@@ -34,29 +37,47 @@ export async function POST(req: Request) {
       .trim()
       .toUpperCase()
       .slice(0, 32);
+    const requestedGroupId = (parsed.data.groupId ?? "").trim().slice(0, 80);
 
-    if (!code) {
+    if (!code && !requestedGroupId) {
       return noStoreJson(
-        { error: "Please enter an invite code." },
+        { error: "Please enter an invite code or select an open circle." },
         { status: 400 }
       );
     }
 
     const db = await getDb();
     const result = await db.transaction(async (tx) => {
-      const group = await tx.queryOne<{
-        id: string;
-        name: string;
-        draw_status: string;
-      }>(
-        `SELECT id, name, draw_status FROM groups WHERE invite_code = $1 ${tx.forUpdateSuffix()}`,
-        [code]
-      );
+      const group = code
+        ? await tx.queryOne<{
+            id: string;
+            name: string;
+            draw_status: string;
+          }>(
+            `SELECT id, name, draw_status FROM groups WHERE invite_code = $1 ${tx.forUpdateSuffix()}`,
+            [code]
+          )
+        : await tx.queryOne<{
+            id: string;
+            name: string;
+            draw_status: string;
+          }>(
+            `SELECT g.id, g.name, g.draw_status
+             FROM groups g
+             INNER JOIN users host ON host.id = g.host_user_id
+             WHERE g.id = $1 AND (host.role = 'admin' OR host.id = 'admin')
+             ${tx.forUpdateSuffix()}`,
+            [requestedGroupId]
+          );
 
       if (!group) {
         return {
           status: 404 as const,
-          payload: { error: `No circle found with invite code "${code}".` },
+          payload: {
+            error: code
+              ? `No circle found with invite code "${code}".`
+              : "Open circle not found.",
+          },
         };
       }
 

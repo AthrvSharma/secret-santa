@@ -53,7 +53,7 @@ export async function POST(req: Request) {
     }
 
     const db = await getDb();
-    const user = await db.queryOne<{
+    let user = await db.queryOne<{
       id: string;
       password_hash: string;
       token_version: number;
@@ -62,9 +62,31 @@ export async function POST(req: Request) {
       [identifier]
     );
 
+    // Fallback: allow signing in with exact Full Name when unambiguous across accounts
+    if (!user) {
+      const nameMatches = await db.query<{
+        id: string;
+        password_hash: string;
+        token_version: number;
+      }>(
+        "SELECT id, password_hash, token_version FROM users WHERE LOWER(TRIM(name)) = $1 LIMIT 2",
+        [identifier]
+      );
+      if (nameMatches.length > 1) {
+        return noStoreJson(
+          {
+            error:
+              "Multiple accounts share that name. Please sign in using your email address.",
+          },
+          { status: 401 }
+        );
+      }
+      user = nameMatches[0] ?? null;
+    }
+
     if (!user || !(await verifyPassword(password, user.password_hash))) {
       return noStoreJson(
-        { error: "Invalid user ID / email or password." },
+        { error: "Invalid email, user ID, or password." },
         { status: 401 }
       );
     }

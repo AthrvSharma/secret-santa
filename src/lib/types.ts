@@ -204,6 +204,31 @@ export interface PublicUser {
   email: string;
   avatarColor: string;
   preferences: BioPreferences;
+  role?: "admin" | "member";
+  isAdmin?: boolean;
+}
+
+export interface AdminUserSummary {
+  id: string;
+  name: string;
+  email: string;
+  avatarColor: string;
+  role: "admin" | "member";
+  createdAt: string;
+  wishlistCount: number;
+  groupIds: string[];
+  groupNames: string[];
+  hasPreferences: boolean;
+}
+
+export interface AdminCircleSummary extends GroupSummary {
+  hostName: string;
+  readyCount: number;
+}
+
+export interface AdminOverviewData {
+  users: AdminUserSummary[];
+  circles: AdminCircleSummary[];
 }
 
 export interface WishlistItem {

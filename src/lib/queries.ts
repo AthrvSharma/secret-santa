@@ -1,6 +1,9 @@
 import { getDb } from "./db.ts";
 import { parsePreferences } from "./types.ts";
 import type {
+  AdminCircleSummary,
+  AdminOverviewData,
+  AdminUserSummary,
   ElfMessage,
   ExclusionRule,
   GiftStatus,
@@ -12,6 +15,18 @@ import type {
   PriorityLevel,
   WishlistItem,
 } from "./types.ts";
+
+async function isUserAdminById(
+  db: Awaited<ReturnType<typeof getDb>>,
+  userId: string
+): Promise<boolean> {
+  if (userId === "admin") return true;
+  const row = await db.queryOne<{ id: string; role: string | null }>(
+    "SELECT id, role FROM users WHERE id = $1",
+    [userId]
+  );
+  return Boolean(row && (row.role === "admin" || row.id === "admin"));
+}
 
 interface WishlistRow {
   id: string;
@@ -55,10 +70,89 @@ function mapWishlistRow(
 
 export async function getUserGroups(userId: string): Promise<GroupSummary[]> {
   const db = await getDb();
+  const isAdmin = await isUserAdminById(db, userId);
+
+  const rows = isAdmin
+    ? await db.query<{
+        id: string;
+        name: string;
+        invite_code: string;
+        budget_cap: string;
+        exchange_date: string;
+        description: string;
+        host_user_id: string;
+        draw_status: "open" | "drawn";
+        drawn_at: string | null;
+        member_count: number | string;
+      }>(
+        `
+        SELECT
+          g.id, g.name, g.invite_code, g.budget_cap, g.exchange_date,
+          g.description, g.host_user_id, g.draw_status, g.drawn_at,
+          COALESCE(mc.cnt, 0) AS member_count
+        FROM groups g
+        LEFT JOIN (
+          SELECT group_id, COUNT(*) AS cnt
+          FROM group_members
+          GROUP BY group_id
+        ) mc ON mc.group_id = g.id
+        ORDER BY g.created_at DESC
+        `
+      )
+    : await db.query<{
+        id: string;
+        name: string;
+        invite_code: string;
+        budget_cap: string;
+        exchange_date: string;
+        description: string;
+        host_user_id: string;
+        draw_status: "open" | "drawn";
+        drawn_at: string | null;
+        member_count: number | string;
+      }>(
+        `
+        SELECT
+          g.id, g.name, g.invite_code, g.budget_cap, g.exchange_date,
+          g.description, g.host_user_id, g.draw_status, g.drawn_at,
+          COALESCE(mc.cnt, 0) AS member_count
+        FROM groups g
+        INNER JOIN group_members gm ON gm.group_id = g.id
+        LEFT JOIN (
+          SELECT group_id, COUNT(*) AS cnt
+          FROM group_members
+          GROUP BY group_id
+        ) mc ON mc.group_id = g.id
+        WHERE gm.user_id = $1
+        ORDER BY g.created_at DESC
+        `,
+        [userId]
+      );
+
+  return rows.map((r) => ({
+    id: r.id,
+    name: r.name,
+    inviteCode: isAdmin ? r.invite_code : "",
+    budgetCap: r.budget_cap,
+    exchangeDate: r.exchange_date,
+    description: r.description,
+    hostUserId: r.host_user_id,
+    drawStatus: r.draw_status,
+    drawnAt: r.drawn_at,
+    memberCount: Number(r.member_count),
+  }));
+}
+
+export async function getAvailableAdminCircles(
+  userId: string
+): Promise<GroupSummary[]> {
+  const db = await getDb();
+  const isAdmin = await isUserAdminById(db, userId);
+  if (isAdmin) return [];
+
   const rows = await db.query<{
     id: string;
     name: string;
-    invite_code: string;
     budget_cap: string;
     exchange_date: string;
     description: string;
@@ -69,17 +163,20 @@ export async function getUserGroups(userId: string): Promise<GroupSummary[]> {
   }>(
     `
     SELECT
-      g.id, g.name, g.invite_code, g.budget_cap, g.exchange_date,
+      g.id, g.name, g.budget_cap, g.exchange_date,
       g.description, g.host_user_id, g.draw_status, g.drawn_at,
       COALESCE(mc.cnt, 0) AS member_count
     FROM groups g
-    INNER JOIN group_members gm ON gm.group_id = g.id
+    INNER JOIN users host ON host.id = g.host_user_id
+    LEFT JOIN group_members gm ON gm.group_id = g.id AND gm.user_id = $1
     LEFT JOIN (
       SELECT group_id, COUNT(*) AS cnt
       FROM group_members
       GROUP BY group_id
     ) mc ON mc.group_id = g.id
-    WHERE gm.user_id = $1
+    WHERE (host.role = 'admin' OR host.id = 'admin')
+      AND g.draw_status = 'open'
+      AND gm.id IS NULL
     ORDER BY g.created_at DESC
     `,
     [userId]
@@ -88,7 +185,7 @@ export async function getUserGroups(userId: string): Promise<GroupSummary[]> {
   return rows.map((r) => ({
     id: r.id,
     name: r.name,
-    inviteCode: r.host_user_id === userId ? r.invite_code : "",
+    inviteCode: "",
     budgetCap: r.budget_cap,
     exchangeDate: r.exchange_date,
     description: r.description,
@@ -104,40 +201,64 @@ export async function getGroupWorkspace(
   userId: string
 ): Promise<GroupWorkspaceData | null> {
   const db = await getDb();
+  const isAdmin = await isUserAdminById(db, userId);
 
-  // Single indexed query verifies membership AND fetches group metadata
-  const groupRow = await db.queryOne<{
-    id: string;
-    name: string;
-    invite_code: string;
-    budget_cap: string;
-    exchange_date: string;
-    description: string;
-    host_user_id: string;
-    draw_status: "open" | "drawn";
-    drawn_at: string | null;
-    member_count: number | string;
-  }>(
-    `
-    SELECT
-      g.id, g.name, g.invite_code, g.budget_cap, g.exchange_date,
-      g.description, g.host_user_id, g.draw_status, g.drawn_at,
-      (SELECT COUNT(*) FROM group_members gm2 WHERE gm2.group_id = g.id) AS member_count
-    FROM groups g
-    INNER JOIN group_members gm ON gm.group_id = g.id AND gm.user_id = $2
-    WHERE g.id = $1
-    `,
-    [groupId, userId]
-  );
+  // Admin can manage any circle; regular users require explicit circle membership
+  const groupRow = isAdmin
+    ? await db.queryOne<{
+        id: string;
+        name: string;
+        invite_code: string;
+        budget_cap: string;
+        exchange_date: string;
+        description: string;
+        host_user_id: string;
+        draw_status: "open" | "drawn";
+        drawn_at: string | null;
+        member_count: number | string;
+      }>(
+        `
+        SELECT
+          g.id, g.name, g.invite_code, g.budget_cap, g.exchange_date,
+          g.description, g.host_user_id, g.draw_status, g.drawn_at,
+          (SELECT COUNT(*) FROM group_members gm2 WHERE gm2.group_id = g.id) AS member_count
+        FROM groups g
+        WHERE g.id = $1
+        `,
+        [groupId]
+      )
+    : await db.queryOne<{
+        id: string;
+        name: string;
+        invite_code: string;
+        budget_cap: string;
+        exchange_date: string;
+        description: string;
+        host_user_id: string;
+        draw_status: "open" | "drawn";
+        drawn_at: string | null;
+        member_count: number | string;
+      }>(
+        `
+        SELECT
+          g.id, g.name, g.invite_code, g.budget_cap, g.exchange_date,
+          g.description, g.host_user_id, g.draw_status, g.drawn_at,
+          (SELECT COUNT(*) FROM group_members gm2 WHERE gm2.group_id = g.id) AS member_count
+        FROM groups g
+        INNER JOIN group_members gm ON gm.group_id = g.id AND gm.user_id = $2
+        WHERE g.id = $1
+        `,
+        [groupId, userId]
+      );
 
   if (!groupRow) return null;
 
-  const isHost = groupRow.host_user_id === userId;
+  const isHost = isAdmin;
 
   const group: GroupSummary = {
     id: groupRow.id,
     name: groupRow.name,
-    inviteCode: isHost ? groupRow.invite_code : "",
+    inviteCode: isAdmin ? groupRow.invite_code : "",
     budgetCap: groupRow.budget_cap,
     exchangeDate: groupRow.exchange_date,
     description: groupRow.description,
@@ -326,4 +447,136 @@ export async function getGroupWorkspace(
     outgoingMatch,
     incomingGift,
   };
+}
+
+export async function getAdminOverview(
+  adminUserId: string
+): Promise<AdminOverviewData | null> {
+  const db = await getDb();
+  if (!(await isUserAdminById(db, adminUserId))) return null;
+
+  const [userRows, membershipRows, circleRows] = await Promise.all([
+    db.query<{
+      id: string;
+      name: string;
+      email: string;
+      avatar_color: string;
+      role: string | null;
+      bio_preferences: string;
+      created_at: string;
+      wishlist_count: number | string;
+    }>(
+      `
+      SELECT
+        u.id, u.name, u.email, u.avatar_color, u.role, u.bio_preferences, u.created_at,
+        COALESCE(wc.cnt, 0) AS wishlist_count
+      FROM users u
+      LEFT JOIN (
+        SELECT user_id, COUNT(*) AS cnt
+        FROM wishlist_items
+        GROUP BY user_id
+      ) wc ON wc.user_id = u.id
+      ORDER BY CASE WHEN u.role = 'admin' OR u.id = 'admin' THEN 0 ELSE 1 END, u.created_at DESC
+      `
+    ),
+    db.query<{
+      user_id: string;
+      group_id: string;
+      group_name: string;
+    }>(
+      `
+      SELECT gm.user_id, gm.group_id, g.name AS group_name
+      FROM group_members gm
+      INNER JOIN groups g ON g.id = gm.group_id
+      ORDER BY g.created_at DESC
+      `
+    ),
+    db.query<{
+      id: string;
+      name: string;
+      invite_code: string;
+      budget_cap: string;
+      exchange_date: string;
+      description: string;
+      host_user_id: string;
+      host_name: string | null;
+      draw_status: "open" | "drawn";
+      drawn_at: string | null;
+      member_count: number | string;
+      ready_count: number | string;
+    }>(
+      `
+      SELECT
+        g.id, g.name, g.invite_code, g.budget_cap, g.exchange_date,
+        g.description, g.host_user_id, host.name AS host_name,
+        g.draw_status, g.drawn_at,
+        COALESCE(mc.cnt, 0) AS member_count,
+        COALESCE(rc.ready_cnt, 0) AS ready_count
+      FROM groups g
+      LEFT JOIN users host ON host.id = g.host_user_id
+      LEFT JOIN (
+        SELECT group_id, COUNT(*) AS cnt
+        FROM group_members
+        GROUP BY group_id
+      ) mc ON mc.group_id = g.id
+      LEFT JOIN (
+        SELECT gm.group_id, COUNT(DISTINCT wi.user_id) AS ready_cnt
+        FROM group_members gm
+        INNER JOIN wishlist_items wi
+          ON wi.group_id = gm.group_id AND wi.user_id = gm.user_id
+        GROUP BY gm.group_id
+      ) rc ON rc.group_id = g.id
+      ORDER BY g.created_at DESC
+      `
+    ),
+  ]);
+
+  const userGroupsMap = new Map<string, Array<{ id: string; name: string }>>();
+  for (const m of membershipRows) {
+    const arr = userGroupsMap.get(m.user_id) ?? [];
+    arr.push({ id: m.group_id, name: m.group_name });
+    userGroupsMap.set(m.user_id, arr);
+  }
+
+  const users: AdminUserSummary[] = userRows.map((u) => {
+    const memberships = userGroupsMap.get(u.id) ?? [];
+    const prefs = parsePreferences(u.bio_preferences);
+    const hasPreferences = Boolean(
+      prefs.shirtSize ||
+        prefs.shoeSize ||
+        prefs.favoriteTreats ||
+        prefs.allergies ||
+        prefs.dislikes ||
+        prefs.deliveryNote
+    );
+    return {
+      id: u.id,
+      name: u.name,
+      email: u.email,
+      avatarColor: u.avatar_color,
+      role: u.role === "admin" || u.id === "admin" ? "admin" : "member",
+      createdAt: u.created_at,
+      wishlistCount: Number(u.wishlist_count),
+      groupIds: memberships.map((g) => g.id),
+      groupNames: memberships.map((g) => g.name),
+      hasPreferences,
+    };
+  });
+
+  const circles: AdminCircleSummary[] = circleRows.map((c) => ({
+    id: c.id,
+    name: c.name,
+    inviteCode: c.invite_code,
+    budgetCap: c.budget_cap,
+    exchangeDate: c.exchange_date,
+    description: c.description,
+    hostUserId: c.host_user_id,
+    hostName: c.host_name ?? "Atelier Admin",
+    drawStatus: c.draw_status,
+    drawnAt: c.drawn_at,
+    memberCount: Number(c.member_count),
+    readyCount: Number(c.ready_count),
+  }));
+
+  return { users, circles };
 }

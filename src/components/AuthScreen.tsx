@@ -86,12 +86,10 @@ export function AuthScreen({ initialInviteCode = "" }: AuthScreenProps) {
         return;
       }
 
-      if (data.joinedGroupId) {
-        router.push(`/?group=${encodeURIComponent(data.joinedGroupId)}`);
-      } else {
-        router.push("/");
-      }
-      router.refresh();
+      const target = data.joinedGroupId
+        ? `/?group=${encodeURIComponent(data.joinedGroupId)}`
+        : "/";
+      window.location.assign(target);
     } catch {
       setError("Network error. Please try again.");
       setLoading(false);
@@ -248,7 +246,7 @@ export function AuthScreen({ initialInviteCode = "" }: AuthScreenProps) {
 
             <label className="flex flex-col gap-1.5">
               <span className="font-label text-label-md text-frost-ink">
-                {tab === "signin" ? "Email or User ID" : "Email Address"}
+                {tab === "signin" ? "Email, Full Name, or Admin ID" : "Email Address"}
               </span>
               <input
                 type={tab === "signin" ? "text" : "email"}
@@ -261,6 +259,12 @@ export function AuthScreen({ initialInviteCode = "" }: AuthScreenProps) {
                 }
                 className="w-full rounded-xl bg-light-surface-container-low border border-light-outline-variant px-4 py-2.5 text-body-md text-frost-ink focus-visible:ring-2 focus-visible:ring-cranberry outline-none"
               />
+              {tab === "signin" ? (
+                <span className="font-body text-[12px] text-frost-muted">
+                  Members sign in with Email or Full Name; Admin signs in with{" "}
+                  <span className="font-mono text-frost-ink">admin</span>.
+                </span>
+              ) : null}
             </label>
 
             <div className="flex flex-col gap-1.5">

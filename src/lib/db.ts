@@ -149,6 +149,12 @@ function normalizePostgresUrl(connectionString: string): string {
     // Strip pooler query hints node-postgres doesn't understand natively
     url.searchParams.delete("pgbouncer");
     url.searchParams.delete("connection_limit");
+    // Explicit `ssl` option in Pool already enforces TLS on remote hosts;
+    // stripping legacy alias sslmode avoids pg-connection-string stderr warnings.
+    const sslmode = url.searchParams.get("sslmode")?.toLowerCase();
+    if (sslmode === "prefer" || sslmode === "require" || sslmode === "verify-ca") {
+      url.searchParams.delete("sslmode");
+    }
     return url.toString();
   } catch {
     return connectionString;
@@ -164,6 +170,7 @@ const SCHEMA_STATEMENTS = [
     avatar_color TEXT NOT NULL,
     bio_preferences TEXT NOT NULL DEFAULT '{}',
     token_version INTEGER NOT NULL DEFAULT 1,
+    role TEXT NOT NULL DEFAULT 'member',
     created_at TEXT NOT NULL
   )`,
   `CREATE TABLE IF NOT EXISTS groups (
@@ -446,24 +453,40 @@ async function seedDemoDataIfEmpty(runner: DbQueryRunner): Promise<void> {
 }
 
 async function ensureAdminAccount(runner: DbQueryRunner): Promise<void> {
-  if (process.env.SANTA_SEED_DEMO === "false") return;
+  const configuredAdminPw = process.env.SANTA_ADMIN_PASSWORD?.trim();
+  const isProdRuntime =
+    process.env.VERCEL === "1" || process.env.NODE_ENV === "production";
+  const allowDevDefaultAdmin = !isProdRuntime || process.env.SANTA_SEED_DEMO === "true";
+  const adminPassword =
+    configuredAdminPw || (allowDevDefaultAdmin ? "admin1" : "");
 
-  const existingAdmin = await runner.queryOne<{ id: string }>(
-    "SELECT id FROM users WHERE id = $1",
+  if (!adminPassword) {
+    console.warn(
+      "[auth] SANTA_ADMIN_PASSWORD is not configured in production; admin bootstrap skipped."
+    );
+    return;
+  }
+
+  const existingAdmin = await runner.queryOne<{
+    id: string;
+    role: string | null;
+    password_hash: string;
+    token_version: number | null;
+  }>(
+    "SELECT id, role, password_hash, token_version FROM users WHERE id = $1",
     ["admin"]
   );
   const now = new Date().toISOString();
 
   if (!existingAdmin) {
-    const adminPassword = process.env.SANTA_ADMIN_PASSWORD?.trim() || "admin1";
     const adminHash = await bcrypt.hash(adminPassword, 10);
     await runner.execute(
-      `INSERT INTO users (id, name, email, password_hash, avatar_color, bio_preferences, token_version, created_at)
-       VALUES ($1, $2, $3, $4, $5, $6, 1, $7)
+      `INSERT INTO users (id, name, email, password_hash, avatar_color, bio_preferences, token_version, role, created_at)
+       VALUES ($1, $2, $3, $4, $5, $6, 1, 'admin', $7)
        ON CONFLICT (id) DO NOTHING`,
       [
         "admin",
-        "Admin Host",
+        "Atelier Admin",
         "admin@atelier.test",
         adminHash,
         "#9E1621",
@@ -479,7 +502,23 @@ async function ensureAdminAccount(runner: DbQueryRunner): Promise<void> {
         now,
       ]
     );
+  } else {
+    if (existingAdmin.role !== "admin") {
+      await runner.execute("UPDATE users SET role = 'admin' WHERE id = $1", ["admin"]);
+    }
+    if (
+      configuredAdminPw &&
+      !(await bcrypt.compare(configuredAdminPw, existingAdmin.password_hash))
+    ) {
+      const nextHash = await bcrypt.hash(configuredAdminPw, 10);
+      await runner.execute(
+        "UPDATE users SET password_hash = $1, token_version = $2 WHERE id = $3",
+        [nextHash, Number(existingAdmin.token_version ?? 1) + 1, "admin"]
+      );
+    }
   }
+
+  if (process.env.SANTA_SEED_DEMO === "false") return;
 
   // Ensure admin belongs to a seeded open/ready circle with full host privileges
   const existingGroup = await runner.queryOne<{
@@ -687,6 +726,12 @@ async function initPostgres(pool: Pool): Promise<void> {
     await runner.execute(
       `ALTER TABLE users ADD COLUMN IF NOT EXISTS token_version INTEGER NOT NULL DEFAULT 1`
     );
+    await runner.execute(
+      `ALTER TABLE users ADD COLUMN IF NOT EXISTS role TEXT NOT NULL DEFAULT 'member'`
+    );
+    await runner.execute(
+      `UPDATE users SET role = 'admin' WHERE id = 'admin' AND role <> 'admin'`
+    );
     // Lock down Supabase Data API (PostgREST) access while keeping server-pool queries intact
     await runner.execute(`
       DO $$
@@ -743,6 +788,12 @@ async function initSqlite(conn: SqliteLikeConn): Promise<void> {
         "ALTER TABLE users ADD COLUMN token_version INTEGER NOT NULL DEFAULT 1"
       );
     }
+    if (!cols.some((c) => c.name === "role")) {
+      conn.exec(
+        "ALTER TABLE users ADD COLUMN role TEXT NOT NULL DEFAULT 'member'"
+      );
+    }
+    conn.exec("UPDATE users SET role = 'admin' WHERE id = 'admin' AND role <> 'admin'");
     conn.exec("COMMIT");
   } catch (err) {
     conn.exec("ROLLBACK");

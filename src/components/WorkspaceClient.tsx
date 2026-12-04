@@ -12,6 +12,7 @@ import {
   Plus,
 } from "lucide-react";
 import {
+  AdminOverviewData,
   BioPreferences,
   GiftStatus,
   GroupSummary,
@@ -24,6 +25,7 @@ import { BurstCanvas } from "./BurstCanvas";
 import { GlassModal } from "./GlassModal";
 import { CommandItem, CommandPalette } from "./CommandPalette";
 import { CircleDashboardView } from "./CircleDashboardView";
+import { AdminConsoleView } from "./AdminConsoleView";
 import { WishlistBuilderView } from "./WishlistBuilderView";
 import { MatchRevealView } from "./MatchRevealView";
 import { CrimsonWaxSeal } from "./DispatchVisuals";
@@ -32,22 +34,33 @@ import { MagneticBox, TiltCard } from "./animations/MotionPrimitives";
 interface WorkspaceClientProps {
   user: PublicUser;
   initialGroups: GroupSummary[];
+  initialAvailableAdminCircles: GroupSummary[];
+  initialAdminOverview: AdminOverviewData | null;
   initialActiveGroupId: string | null;
   initialWorkspace: GroupWorkspaceData | null;
-  initialTab?: "circle" | "wishlist" | "reveal";
+  initialTab?: "circle" | "admin" | "wishlist" | "reveal";
 }
 
-type NavTab = "circle" | "wishlist" | "reveal";
+type NavTab = "circle" | "admin" | "wishlist" | "reveal";
 
 export function WorkspaceClient({
   user,
   initialGroups,
+  initialAvailableAdminCircles,
+  initialAdminOverview,
   initialActiveGroupId,
   initialWorkspace,
   initialTab,
 }: WorkspaceClientProps) {
   const router = useRouter();
+  const isAdmin = Boolean(user.isAdmin || user.role === "admin");
   const [groups, setGroups] = useState<GroupSummary[]>(initialGroups);
+  const [availableAdminCircles, setAvailableAdminCircles] = useState<
+    GroupSummary[]
+  >(initialAvailableAdminCircles);
+  const [adminOverview, setAdminOverview] = useState<AdminOverviewData | null>(
+    initialAdminOverview
+  );
   const [activeGroupId, setActiveGroupId] = useState<string | null>(
     initialActiveGroupId
   );
@@ -56,8 +69,13 @@ export function WorkspaceClient({
   );
   const [activeTab, setActiveTab] = useState<NavTab>(
     initialTab ??
-      (initialWorkspace?.group.drawStatus === "drawn" ? "reveal" : "circle")
+      (isAdmin && !initialWorkspace
+        ? "admin"
+        : initialWorkspace?.group.drawStatus === "drawn"
+        ? "reveal"
+        : "circle")
   );
+  const [joinCodeInput, setJoinCodeInput] = useState("");
   const [busy, setBusy] = useState(false);
   const [copiedInvite, setCopiedInvite] = useState(false);
   const [burstKey, setBurstKey] = useState(0);
@@ -89,8 +107,20 @@ export function WorkspaceClient({
       const gid = targetGroupId ?? activeGroupId;
       const gRes = await fetch("/api/groups");
       if (gRes.ok) {
-        const gData = (await gRes.json()) as { groups: GroupSummary[] };
+        const gData = (await gRes.json()) as {
+          groups: GroupSummary[];
+          availableAdminCircles?: GroupSummary[];
+        };
         setGroups(gData.groups);
+        setAvailableAdminCircles(gData.availableAdminCircles ?? []);
+      }
+
+      if (isAdmin) {
+        const aRes = await fetch("/api/admin/overview");
+        if (aRes.ok) {
+          const aData = (await aRes.json()) as AdminOverviewData;
+          setAdminOverview(aData);
+        }
       }
 
       if (!gid) {
@@ -102,9 +132,11 @@ export function WorkspaceClient({
       if (res.ok) {
         const data = (await res.json()) as GroupWorkspaceData;
         setWorkspace(data);
+      } else if (res.status === 404) {
+        setWorkspace(null);
       }
     },
-    [activeGroupId]
+    [activeGroupId, isAdmin]
   );
 
   const handleSelectTab = useCallback(
@@ -134,8 +166,102 @@ export function WorkspaceClient({
 
   async function handleLogout() {
     await fetch("/api/auth/logout", { method: "POST" });
-    router.push("/login");
-    router.refresh();
+    window.location.assign("/login");
+  }
+
+  async function handleJoinCircle(params: {
+    groupId?: string;
+    inviteCode?: string;
+  }) {
+    setBusy(true);
+    try {
+      const res = await fetch("/api/groups/join", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(params),
+      });
+      const data = (await res.json()) as {
+        error?: string;
+        groupId?: string;
+      };
+      if (!res.ok) {
+        notify("err", data.error || "Could not join circle.");
+      } else if (data.groupId) {
+        setJoinCodeInput("");
+        setActiveGroupId(data.groupId);
+        setActiveTab("circle");
+        router.replace(
+          `/?group=${encodeURIComponent(data.groupId)}&tab=circle`,
+          { scroll: false }
+        );
+        await refreshWorkspace(data.groupId);
+        setBurstKey((k) => k + 1);
+        notify("ok", "Joined Secret Santa circle!");
+      }
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleDeleteCircle(groupId: string, name: string) {
+    setBusy(true);
+    try {
+      const res = await fetch(`/api/groups/${groupId}`, { method: "DELETE" });
+      if (res.ok) {
+        const remaining = groups.filter((g) => g.id !== groupId);
+        const nextId =
+          activeGroupId === groupId
+            ? remaining[0]?.id ?? null
+            : activeGroupId;
+        setActiveGroupId(nextId);
+        await refreshWorkspace(nextId ?? undefined);
+        notify("ok", `Deleted circle "${name}".`);
+      } else {
+        const data = (await res.json()) as { error?: string };
+        notify("err", data.error || "Could not delete circle.");
+      }
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleAddUserToCircle(groupId: string, userId: string) {
+    setBusy(true);
+    try {
+      const res = await fetch("/api/admin/circles/members", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ groupId, userId }),
+      });
+      const data = (await res.json()) as { error?: string };
+      if (!res.ok) {
+        notify("err", data.error || "Could not add member.");
+      } else {
+        await refreshWorkspace();
+        notify("ok", "User added to circle.");
+      }
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleDeleteUser(userId: string, name: string) {
+    setBusy(true);
+    try {
+      const res = await fetch(
+        `/api/admin/users?userId=${encodeURIComponent(userId)}`,
+        { method: "DELETE" }
+      );
+      if (res.ok) {
+        await refreshWorkspace();
+        notify("ok", `Removed account "${name}".`);
+      } else {
+        const data = (await res.json()) as { error?: string };
+        notify("err", data.error || "Could not remove user.");
+      }
+    } finally {
+      setBusy(false);
+    }
   }
 
   const handleCopyInvite = useCallback(async () => {
@@ -463,8 +589,10 @@ export function WorkspaceClient({
         return;
       }
       if (e.key === "1") handleSelectTab("circle");
+      else if (e.key === "2" && isAdmin) handleSelectTab("admin");
       else if (e.key === "2") handleSelectTab("wishlist");
-      else if (e.key === "3") handleSelectTab("reveal");
+      else if (e.key === "3") handleSelectTab(isAdmin ? "wishlist" : "reveal");
+      else if (e.key === "4" && isAdmin) handleSelectTab("reveal");
       else if (e.key === "?") {
         e.preventDefault();
         setShowPalette(true);
@@ -472,9 +600,9 @@ export function WorkspaceClient({
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [handleSelectTab]);
+  }, [handleSelectTab, isAdmin]);
 
-  const isHost = workspace?.group.hostUserId === user.id;
+  const isHost = isAdmin;
 
   const paletteCommands: CommandItem[] = useMemo(() => {
     const list: CommandItem[] = [
@@ -489,24 +617,33 @@ export function WorkspaceClient({
         id: "tab-wishlist",
         group: "View",
         label: "Open My Wishlist & Guardrails",
-        shortcut: "2",
+        shortcut: isAdmin ? "3" : "2",
         onRun: () => handleSelectTab("wishlist"),
       },
       {
         id: "tab-reveal",
         group: "View",
         label: "Open Wax-Seal Match Reveal",
-        shortcut: "3",
+        shortcut: isAdmin ? "4" : "3",
         onRun: () => handleSelectTab("reveal"),
       },
-      {
+    ];
+    if (isAdmin) {
+      list.splice(1, 0, {
+        id: "tab-admin",
+        group: "View",
+        label: "Open Admin Console (All Users & Circles)",
+        shortcut: "2",
+        onRun: () => handleSelectTab("admin"),
+      });
+      list.push({
         id: "action-create",
-        group: "Circle",
+        group: "Admin",
         label: "Create New Secret Santa Circle",
         onRun: () => setShowCreateGroup(true),
-      },
-    ];
-    if (workspace && isHost) {
+      });
+    }
+    if (workspace && isAdmin) {
       list.push({
         id: "action-copy",
         group: "Invite",
@@ -531,11 +668,30 @@ export function WorkspaceClient({
     handleCopyInvite,
     handleSelectTab,
     handleSwitchGroup,
+    isAdmin,
     isHost,
     workspace,
   ]);
-  const tabIndex =
-    activeTab === "circle" ? 0 : activeTab === "wishlist" ? 1 : 2;
+  const navTabs = useMemo(
+    () =>
+      isAdmin
+        ? ([
+            { id: "circle", label: "Circle & Host" },
+            { id: "admin", label: "Admin Console" },
+            { id: "wishlist", label: "My Wishlist" },
+            { id: "reveal", label: "Wax-Seal Reveal" },
+          ] as const)
+        : ([
+            { id: "circle", label: "My Circle" },
+            { id: "wishlist", label: "My Wishlist" },
+            { id: "reveal", label: "Wax-Seal Reveal" },
+          ] as const),
+    [isAdmin]
+  );
+  const tabIndex = Math.max(
+    0,
+    navTabs.findIndex((t) => t.id === activeTab)
+  );
 
   return (
     <div className="relative z-20 min-h-screen flex flex-col">
@@ -574,27 +730,25 @@ export function WorkspaceClient({
 
           {/* Animated Sliding-Pill Segmented Navigation */}
           <nav
-            className="relative grid grid-cols-3 p-1 rounded-full bg-light-surface-container border border-light-outline-variant/80 order-3 lg:order-2 w-full lg:w-auto"
+            className={`relative grid ${
+              isAdmin ? "grid-cols-4" : "grid-cols-3"
+            } p-1 rounded-full bg-light-surface-container border border-light-outline-variant/80 order-3 lg:order-2 w-full lg:w-auto`}
             aria-label="Workspace navigation"
           >
             <div
               aria-hidden="true"
-              className="absolute top-1 bottom-1 left-1 w-[calc((100%-8px)/3)] rounded-full bg-cranberry shadow-xs transition-transform duration-200 ease-[var(--ease-settle)]"
+              className={`absolute top-1 bottom-1 left-1 ${
+                isAdmin ? "w-[calc((100%-8px)/4)]" : "w-[calc((100%-8px)/3)]"
+              } rounded-full bg-cranberry shadow-xs transition-transform duration-200 ease-[var(--ease-settle)]`}
               style={{ transform: `translateX(${tabIndex * 100}%)` }}
             />
-            {(
-              [
-                { id: "circle", label: isHost ? "Circle & Host" : "My Circle" },
-                { id: "wishlist", label: "My Wishlist" },
-                { id: "reveal", label: "Wax-Seal Reveal" },
-              ] as const
-            ).map((t) => (
+            {navTabs.map((t) => (
               <button
                 key={t.id}
                 type="button"
                 aria-current={activeTab === t.id ? "page" : undefined}
                 onClick={() => handleSelectTab(t.id)}
-                className={`relative z-10 px-3.5 sm:px-4 py-1.5 rounded-full font-label text-label-sm sm:text-label-md transition-colors whitespace-nowrap cursor-pointer ${
+                className={`relative z-10 px-3 sm:px-4 py-1.5 rounded-full font-label text-label-sm sm:text-label-md transition-colors whitespace-nowrap cursor-pointer ${
                   activeTab === t.id
                     ? "text-white"
                     : "text-frost-secondary hover:text-frost-ink"
@@ -606,7 +760,7 @@ export function WorkspaceClient({
           </nav>
 
           <div className="flex items-center gap-2 order-2 lg:order-3">
-            {workspace && isHost ? (
+            {workspace && isAdmin ? (
               <button
                 type="button"
                 onClick={handleCopyInvite}
@@ -633,22 +787,31 @@ export function WorkspaceClient({
               <Command className="w-3 h-3" aria-hidden="true" />K
             </button>
 
-            <button
-              type="button"
-              onClick={() => setShowCreateGroup(true)}
-              title="Create new circle"
-              aria-label="Create new circle"
-              className="w-8 h-8 rounded-full bg-white/90 border border-light-outline-variant flex items-center justify-center text-frost-ink hover:bg-white cursor-pointer"
-            >
-              <Plus className="w-4 h-4" aria-hidden="true" />
-            </button>
+            {isAdmin ? (
+              <button
+                type="button"
+                onClick={() => setShowCreateGroup(true)}
+                title="Create new circle"
+                aria-label="Create new circle"
+                className="w-8 h-8 rounded-full bg-white/90 border border-light-outline-variant flex items-center justify-center text-frost-ink hover:bg-white cursor-pointer"
+              >
+                <Plus className="w-4 h-4" aria-hidden="true" />
+              </button>
+            ) : null}
 
             <div
-              title={user.name}
-              className="w-8 h-8 rounded-full flex items-center justify-center font-title text-label-md text-white border border-white shadow-xs shrink-0"
-              style={{ backgroundColor: user.avatarColor }}
+              title={`${user.name} (${isAdmin ? "Admin · id: admin" : user.email})`}
+              className="inline-flex items-center gap-2 pr-2.5 pl-0.5 py-0.5 rounded-full bg-white/85 border border-light-outline-variant"
             >
-              {user.name[0]}
+              <div
+                className="w-7 h-7 rounded-full flex items-center justify-center font-title text-label-sm text-white border border-white shadow-xs shrink-0"
+                style={{ backgroundColor: user.avatarColor }}
+              >
+                {user.name[0]}
+              </div>
+              <span className="hidden md:inline font-mono text-[11px] text-frost-ink max-w-[140px] truncate">
+                {isAdmin ? "admin" : user.email}
+              </span>
             </div>
 
             <button
@@ -687,31 +850,152 @@ export function WorkspaceClient({
           </div>
         ) : null}
 
-        {!workspace ? (
+        {!isAdmin && workspace && availableAdminCircles.length > 0 ? (
+          <div className="surface-paper rounded-2xl px-5 py-3.5 flex flex-wrap items-center justify-between gap-3 border border-pine/20">
+            <div>
+              <p className="font-label text-label-sm text-pine uppercase tracking-wider">
+                Open Circle Created by Admin
+              </p>
+              <p className="font-body text-body-sm text-frost-ink">
+                <strong>{availableAdminCircles[0].name}</strong> (
+                {availableAdminCircles[0].budgetCap} cap ·{" "}
+                {availableAdminCircles[0].memberCount} players)
+              </p>
+            </div>
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() =>
+                void handleJoinCircle({
+                  groupId: availableAdminCircles[0].id,
+                })
+              }
+              className="btn-wax px-4 py-1.5 rounded-full font-label text-label-sm cursor-pointer"
+            >
+              Join Circle
+            </button>
+          </div>
+        ) : null}
+
+        {isAdmin && activeTab === "admin" && adminOverview ? (
+          <main className="flex-1">
+            <div className="app-panel-in">
+              <AdminConsoleView
+                overview={adminOverview}
+                busy={busy}
+                onOpenCircle={async (gid) => {
+                  setActiveGroupId(gid);
+                  setActiveTab("circle");
+                  router.replace(`/?group=${encodeURIComponent(gid)}&tab=circle`, {
+                    scroll: false,
+                  });
+                  await refreshWorkspace(gid);
+                }}
+                onCreateCircle={() => setShowCreateGroup(true)}
+                onDeleteCircle={handleDeleteCircle}
+                onAddUserToCircle={handleAddUserToCircle}
+                onDeleteUser={handleDeleteUser}
+              />
+            </div>
+          </main>
+        ) : !workspace ? (
           <TiltCard
             glowTone="gold"
             intensity={3.5}
-            className="mx-auto mt-10 w-full max-w-xl surface-elevated rounded-[26px] p-10 text-center flex flex-col items-center gap-5"
+            className="mx-auto mt-6 w-full max-w-2xl surface-elevated rounded-[26px] p-8 sm:p-10 text-center flex flex-col items-center gap-5"
           >
             <CrimsonWaxSeal size="md" label="SS" />
             <h1 className="font-display text-display-lg text-frost-ink text-display-3d">
               Welcome, {user.name.split(" ")[0]}.
             </h1>
-            <p className="font-body text-body-md text-frost-secondary">
-              Create your own Secret Santa circle and share the invite link with
-              your friends or team to begin.
-            </p>
-            <div className="flex flex-wrap justify-center gap-3">
-              <MagneticBox>
-                <button
-                  type="button"
-                  onClick={() => setShowCreateGroup(true)}
-                  className="btn-wax px-6 py-3 rounded-full font-label text-label-md cursor-pointer"
+
+            {isAdmin ? (
+              <>
+                <p className="font-body text-body-md text-frost-secondary">
+                  Create your Secret Santa circle as Atelier Admin so new
+                  members automatically see and join it.
+                </p>
+                <div className="flex flex-wrap justify-center gap-3">
+                  <MagneticBox>
+                    <button
+                      type="button"
+                      onClick={() => setShowCreateGroup(true)}
+                      className="btn-wax px-6 py-3 rounded-full font-label text-label-md cursor-pointer"
+                    >
+                      Create a Circle
+                    </button>
+                  </MagneticBox>
+                </div>
+              </>
+            ) : availableAdminCircles.length > 0 ? (
+              <>
+                <p className="font-body text-body-md text-frost-secondary">
+                  Circles opened by your Atelier Admin are ready to join:
+                </p>
+                <div className="w-full grid gap-3 text-left">
+                  {availableAdminCircles.map((circle) => (
+                    <div
+                      key={circle.id}
+                      className="rounded-2xl bg-light-surface-container-low border border-light-outline-variant p-4 flex flex-wrap items-center justify-between gap-3"
+                    >
+                      <div>
+                        <p className="font-display text-headline-sm text-frost-ink">
+                          {circle.name}
+                        </p>
+                        <p className="font-mono text-[11.5px] text-frost-muted">
+                          {circle.budgetCap} cap · Exchange {circle.exchangeDate}{" "}
+                          · {circle.memberCount} joined
+                        </p>
+                      </div>
+                      <MagneticBox>
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() =>
+                            void handleJoinCircle({ groupId: circle.id })
+                          }
+                          className="btn-wax px-5 py-2 rounded-full font-label text-label-sm cursor-pointer"
+                        >
+                          Enter Circle
+                        </button>
+                      </MagneticBox>
+                    </div>
+                  ))}
+                </div>
+              </>
+            ) : (
+              <>
+                <p className="font-body text-body-md text-frost-secondary">
+                  No open Admin circle is available yet. Enter an invite code if
+                  your Admin shared one, or check back after Admin opens the
+                  circle.
+                </p>
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    if (!joinCodeInput.trim()) return;
+                    void handleJoinCircle({ inviteCode: joinCodeInput });
+                  }}
+                  className="w-full max-w-md flex flex-col sm:flex-row gap-2.5 pt-1"
                 >
-                  Create a Circle
-                </button>
-              </MagneticBox>
-            </div>
+                  <input
+                    type="text"
+                    value={joinCodeInput}
+                    onChange={(e) => setJoinCodeInput(e.target.value)}
+                    placeholder="Invite code (e.g. SANTA-XXXXXX)"
+                    aria-label="Circle invite code"
+                    className="flex-1 rounded-full bg-light-surface-container-low border border-light-outline-variant px-4 py-2.5 font-mono text-body-sm text-frost-ink outline-none focus:border-cranberry"
+                  />
+                  <button
+                    type="submit"
+                    disabled={busy || !joinCodeInput.trim()}
+                    className="btn-wax px-5 py-2.5 rounded-full font-label text-label-sm disabled:opacity-50 cursor-pointer"
+                  >
+                    Join Circle
+                  </button>
+                </form>
+              </>
+            )}
           </TiltCard>
         ) : (
           <main className="flex-1">
@@ -782,13 +1066,14 @@ export function WorkspaceClient({
         commands={paletteCommands}
       />
 
-      {/* MODAL: Create New Circle */}
-      <GlassModal
-        open={showCreateGroup}
-        onClose={() => setShowCreateGroup(false)}
-        title="Create Secret Santa Circle"
-        subtitle="Sets up a new private exchange and generates a shareable invite link."
-      >
+      {/* MODAL: Create New Circle (Admin Only) */}
+      {isAdmin ? (
+        <GlassModal
+          open={showCreateGroup}
+          onClose={() => setShowCreateGroup(false)}
+          title="Create Secret Santa Circle"
+          subtitle="Sets up a new exchange circle visible to members and generates an invite link."
+        >
         <form onSubmit={handleCreateGroup} className="space-y-4">
           <label className="block">
             <span className="mb-1.5 block font-label text-label-md text-frost-ink">
@@ -860,6 +1145,7 @@ export function WorkspaceClient({
           </div>
         </form>
       </GlassModal>
+      ) : null}
 
       {/* MODAL: Confirm Reset Draw */}
       <GlassModal

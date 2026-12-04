@@ -10,6 +10,7 @@ CREATE TABLE IF NOT EXISTS public.users (
   avatar_color TEXT NOT NULL,
   bio_preferences TEXT NOT NULL DEFAULT '{}',
   token_version INTEGER NOT NULL DEFAULT 1,
+  role TEXT NOT NULL DEFAULT 'member',
   created_at TEXT NOT NULL
 );
 

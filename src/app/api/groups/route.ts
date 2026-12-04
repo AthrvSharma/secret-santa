@@ -1,7 +1,7 @@
 import crypto from "node:crypto";
-import { getCurrentUser } from "@/lib/auth";
+import { getCurrentUser, isAdminUser } from "@/lib/auth";
 import { getDb } from "@/lib/db";
-import { getUserGroups } from "@/lib/queries";
+import { getAvailableAdminCircles, getUserGroups } from "@/lib/queries";
 import {
   checkRateLimit,
   noStoreJson,
@@ -24,8 +24,11 @@ export async function GET() {
   if (!user) {
     return noStoreJson({ error: "Unauthorized" }, { status: 401 });
   }
-  const groups = await getUserGroups(user.id);
-  return noStoreJson({ groups });
+  const [groups, availableAdminCircles] = await Promise.all([
+    getUserGroups(user.id),
+    getAvailableAdminCircles(user.id),
+  ]);
+  return noStoreJson({ groups, availableAdminCircles });
 }
 
 export async function POST(req: Request) {
@@ -36,6 +39,12 @@ export async function POST(req: Request) {
   const user = await getCurrentUser();
   if (!user) {
     return noStoreJson({ error: "Unauthorized" }, { status: 401 });
+  }
+  if (!isAdminUser(user)) {
+    return noStoreJson(
+      { error: "Only the Atelier Admin can create Secret Santa circles." },
+      { status: 403 }
+    );
   }
 
   const limit = checkRateLimit(`group:create:${user.id}`, 20, 60 * 60_000);

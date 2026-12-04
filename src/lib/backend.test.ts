@@ -12,7 +12,12 @@ process.env.SANTA_SEED_DEMO = "false";
 
 import { getDb, prepareSqlForSqlite } from "./db.ts";
 import { generateSecretSantaAssignments } from "./assigner.ts";
-import { getGroupWorkspace, getUserGroups } from "./queries.ts";
+import {
+  getAdminOverview,
+  getAvailableAdminCircles,
+  getGroupWorkspace,
+  getUserGroups,
+} from "./queries.ts";
 import { isGenericOrBlockedTitle, sanitizeExternalUrl } from "./link-preview.ts";
 import {
   deriveReadableGiftTitle,
@@ -202,8 +207,8 @@ test("120 concurrent users join, run batched transactional draw, and enforce str
     const uid = `user-${i}`;
     userIds.push(uid);
     await db.execute(
-      `INSERT INTO users (id, name, email, password_hash, avatar_color, bio_preferences, token_version, created_at)
-       VALUES ($1, $2, $3, $4, $5, $6, 1, $7)`,
+      `INSERT INTO users (id, name, email, password_hash, avatar_color, bio_preferences, token_version, role, created_at)
+       VALUES ($1, $2, $3, $4, $5, $6, 1, $7, $8)`,
       [
         uid,
         `Player ${i}`,
@@ -211,6 +216,7 @@ test("120 concurrent users join, run batched transactional draw, and enforce str
         "hash-stub",
         "#e11d48",
         JSON.stringify({ ...EMPTY_PREFERENCES, shirtSize: "M" }),
+        i === 0 ? "admin" : "member",
         now,
       ]
     );
@@ -317,4 +323,29 @@ test("120 concurrent users join, run batched transactional draw, and enforce str
   assert.ok(memberWs);
   assert.equal(memberWs.exclusions.length, 0);
   assert.equal(memberWs.group.inviteCode, "");
+
+  // Admin overview & open Admin circle discovery for newly registered accounts
+  const deniedOverview = await getAdminOverview("user-1");
+  assert.equal(deniedOverview, null);
+
+  const adminOverview = await getAdminOverview(hostId);
+  assert.ok(adminOverview);
+  assert.ok(adminOverview.users.length >= 120);
+  assert.equal(adminOverview.circles.length, 1);
+
+  await db.execute(
+    `INSERT INTO users (id, name, email, password_hash, avatar_color, bio_preferences, token_version, role, created_at)
+     VALUES ('outsider-user', 'Outsider', 'outsider@circle.test', 'hash-stub', '#10b981', '{}', 1, 'member', $1)`,
+    [now]
+  );
+  await db.execute(
+    `INSERT INTO groups (id, name, invite_code, budget_cap, exchange_date, description, host_user_id, draw_status, created_at)
+     VALUES ('open-admin-circle', 'Open Admin Circle', 'OPENADM1', $1, '2026-12-24', 'Open to new signups', $1, 'open', $2)`,
+    [hostId, now]
+  );
+
+  const available = await getAvailableAdminCircles("outsider-user");
+  assert.equal(available.length, 1);
+  assert.equal(available[0].id, "open-admin-circle");
+  assert.equal(available[0].inviteCode, "");
 });

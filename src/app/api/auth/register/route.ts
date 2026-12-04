@@ -80,7 +80,7 @@ export async function POST(req: Request) {
         return { status: 409 as const, error: "An account with this email already exists. Please log in." };
       }
 
-      let targetGroupId: string | null = null;
+      let targetGroupIds: string[] = [];
       if (inviteCode) {
         const group = await tx.queryOne<{ id: string; draw_status: string }>(
           `SELECT id, draw_status FROM groups WHERE invite_code = $1 ${tx.forUpdateSuffix()}`,
@@ -96,7 +96,7 @@ export async function POST(req: Request) {
           return {
             status: 409 as const,
             error:
-              "This circle has already drawn names! Ask the host to reset the draw before you join.",
+              "This circle has already drawn names! Ask the admin to reset the draw before you join.",
           };
         }
         const countRow = await tx.queryOne<{ cnt: number | string }>(
@@ -109,12 +109,30 @@ export async function POST(req: Request) {
             error: `This circle has reached its ${MAX_GROUP_MEMBERS}-player capacity.`,
           };
         }
-        targetGroupId = group.id;
+        targetGroupIds = [group.id];
+      } else {
+        // Automatically attach newly registered accounts to open Admin-hosted circles
+        const openAdminGroups = await tx.query<{
+          id: string;
+          member_count: number | string;
+        }>(
+          `SELECT
+             g.id,
+             (SELECT COUNT(*) FROM group_members gm WHERE gm.group_id = g.id) AS member_count
+           FROM groups g
+           INNER JOIN users host ON host.id = g.host_user_id
+           WHERE (host.role = 'admin' OR host.id = 'admin')
+             AND g.draw_status = 'open'
+           ORDER BY g.created_at DESC`
+        );
+        targetGroupIds = openAdminGroups
+          .filter((g) => Number(g.member_count) < MAX_GROUP_MEMBERS)
+          .map((g) => g.id);
       }
 
       await tx.execute(
-        `INSERT INTO users (id, name, email, password_hash, avatar_color, bio_preferences, token_version, created_at)
-         VALUES ($1, $2, $3, $4, $5, $6, 1, $7)`,
+        `INSERT INTO users (id, name, email, password_hash, avatar_color, bio_preferences, token_version, role, created_at)
+         VALUES ($1, $2, $3, $4, $5, $6, 1, 'member', $7)`,
         [
           userId,
           name,
@@ -126,16 +144,16 @@ export async function POST(req: Request) {
         ]
       );
 
-      if (targetGroupId) {
+      for (const gid of targetGroupIds) {
         await tx.execute(
           `INSERT INTO group_members (id, group_id, user_id, joined_at)
            VALUES ($1, $2, $3, $4)
            ON CONFLICT (group_id, user_id) DO NOTHING`,
-          [crypto.randomUUID(), targetGroupId, userId, now]
+          [crypto.randomUUID(), gid, userId, now]
         );
       }
 
-      return { status: 200 as const, joinedGroupId: targetGroupId };
+      return { status: 200 as const, joinedGroupId: targetGroupIds[0] ?? null };
     });
 
     if (outcome.status !== 200) {

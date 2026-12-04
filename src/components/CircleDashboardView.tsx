@@ -79,7 +79,7 @@ export function CircleDashboardView({
     };
   }, [now, workspace.group.exchangeDate]);
 
-  const isHost = workspace.group.hostUserId === user.id;
+  const isHost = Boolean(user.isAdmin || user.role === "admin");
   const hostMember = workspace.members.find((m) => m.isHost);
   const readyCount = workspace.members.filter((m) => m.wishlistCount > 0).length;
   const totalCount = workspace.members.length;

@@ -1,0 +1,325 @@
+import { getDb } from "./db.ts";
+import { parsePreferences } from "./types.ts";
+import type {
+  ElfMessage,
+  ExclusionRule,
+  GiftStatus,
+  GroupMemberView,
+  GroupSummary,
+  GroupWorkspaceData,
+  IncomingGiftView,
+  OutgoingMatchView,
+  PriorityLevel,
+  WishlistItem,
+} from "./types.ts";
+
+interface WishlistRow {
+  id: string;
+  group_id: string;
+  user_id: string;
+  title: string;
+  product_url: string | null;
+  preview_title: string | null;
+  preview_image: string | null;
+  preview_domain: string | null;
+  price_text: string | null;
+  notes: string | null;
+  priority: string;
+  claimed_by_santa: number | boolean;
+  created_at: string;
+}
+
+function mapWishlistRow(
+  row: WishlistRow,
+  includeClaimedFlag: boolean
+): WishlistItem {
+  const base: WishlistItem = {
+    id: row.id,
+    groupId: row.group_id,
+    userId: row.user_id,
+    title: row.title,
+    productUrl: row.product_url,
+    previewTitle: row.preview_title,
+    previewImage: row.preview_image,
+    previewDomain: row.preview_domain,
+    priceText: row.price_text,
+    notes: row.notes,
+    priority: row.priority as PriorityLevel,
+    createdAt: row.created_at,
+  };
+  if (includeClaimedFlag) {
+    base.claimedBySanta = Boolean(Number(row.claimed_by_santa));
+  }
+  return base;
+}
+
+export async function getUserGroups(userId: string): Promise<GroupSummary[]> {
+  const db = await getDb();
+  const rows = await db.query<{
+    id: string;
+    name: string;
+    invite_code: string;
+    budget_cap: string;
+    exchange_date: string;
+    description: string;
+    host_user_id: string;
+    draw_status: "open" | "drawn";
+    drawn_at: string | null;
+    member_count: number | string;
+  }>(
+    `
+    SELECT
+      g.id, g.name, g.invite_code, g.budget_cap, g.exchange_date,
+      g.description, g.host_user_id, g.draw_status, g.drawn_at,
+      COALESCE(mc.cnt, 0) AS member_count
+    FROM groups g
+    INNER JOIN group_members gm ON gm.group_id = g.id
+    LEFT JOIN (
+      SELECT group_id, COUNT(*) AS cnt
+      FROM group_members
+      GROUP BY group_id
+    ) mc ON mc.group_id = g.id
+    WHERE gm.user_id = $1
+    ORDER BY g.created_at DESC
+    `,
+    [userId]
+  );
+
+  return rows.map((r) => ({
+    id: r.id,
+    name: r.name,
+    inviteCode: r.invite_code,
+    budgetCap: r.budget_cap,
+    exchangeDate: r.exchange_date,
+    description: r.description,
+    hostUserId: r.host_user_id,
+    drawStatus: r.draw_status,
+    drawnAt: r.drawn_at,
+    memberCount: Number(r.member_count),
+  }));
+}
+
+export async function getGroupWorkspace(
+  groupId: string,
+  userId: string
+): Promise<GroupWorkspaceData | null> {
+  const db = await getDb();
+
+  // Single indexed query verifies membership AND fetches group metadata
+  const groupRow = await db.queryOne<{
+    id: string;
+    name: string;
+    invite_code: string;
+    budget_cap: string;
+    exchange_date: string;
+    description: string;
+    host_user_id: string;
+    draw_status: "open" | "drawn";
+    drawn_at: string | null;
+    member_count: number | string;
+  }>(
+    `
+    SELECT
+      g.id, g.name, g.invite_code, g.budget_cap, g.exchange_date,
+      g.description, g.host_user_id, g.draw_status, g.drawn_at,
+      (SELECT COUNT(*) FROM group_members gm2 WHERE gm2.group_id = g.id) AS member_count
+    FROM groups g
+    INNER JOIN group_members gm ON gm.group_id = g.id AND gm.user_id = $2
+    WHERE g.id = $1
+    `,
+    [groupId, userId]
+  );
+
+  if (!groupRow) return null;
+
+  const group: GroupSummary = {
+    id: groupRow.id,
+    name: groupRow.name,
+    inviteCode: groupRow.invite_code,
+    budgetCap: groupRow.budget_cap,
+    exchangeDate: groupRow.exchange_date,
+    description: groupRow.description,
+    hostUserId: groupRow.host_user_id,
+    drawStatus: groupRow.draw_status,
+    drawnAt: groupRow.drawn_at,
+    memberCount: Number(groupRow.member_count),
+  };
+
+  // Run independent workspace reads concurrently (aggregated join eliminates N+1)
+  const [memberRows, exclusionRows, myWishlistRows, userRow, outRow, inRow] =
+    await Promise.all([
+      db.query<{
+        id: string;
+        name: string;
+        avatar_color: string;
+        joined_at: string;
+        wishlist_count: number | string;
+      }>(
+        `
+        SELECT
+          u.id, u.name, u.avatar_color, gm.joined_at,
+          COALESCE(wc.cnt, 0) AS wishlist_count
+        FROM group_members gm
+        INNER JOIN users u ON u.id = gm.user_id
+        LEFT JOIN (
+          SELECT user_id, COUNT(*) AS cnt
+          FROM wishlist_items
+          WHERE group_id = $1
+          GROUP BY user_id
+        ) wc ON wc.user_id = gm.user_id
+        WHERE gm.group_id = $1
+        ORDER BY gm.joined_at ASC
+        `,
+        [groupId]
+      ),
+      db.query<{
+        id: string;
+        user_a_id: string;
+        user_a_name: string;
+        user_b_id: string;
+        user_b_name: string;
+      }>(
+        `
+        SELECT
+          e.id, e.user_a_id, ua.name AS user_a_name,
+          e.user_b_id, ub.name AS user_b_name
+        FROM exclusions e
+        INNER JOIN users ua ON ua.id = e.user_a_id
+        INNER JOIN users ub ON ub.id = e.user_b_id
+        WHERE e.group_id = $1
+        `,
+        [groupId]
+      ),
+      db.query<WishlistRow>(
+        `SELECT * FROM wishlist_items WHERE group_id = $1 AND user_id = $2 ORDER BY created_at DESC`,
+        [groupId, userId]
+      ),
+      db.queryOne<{ bio_preferences: string }>(
+        "SELECT bio_preferences FROM users WHERE id = $1",
+        [userId]
+      ),
+      // 1) Outgoing assignment: ONLY where santa_user_id === userId
+      db.queryOne<{
+        assignment_id: string;
+        revealed_at: string | null;
+        gift_status: GiftStatus;
+        recipient_id: string;
+        name: string;
+        email: string;
+        avatar_color: string;
+        bio_preferences: string;
+      }>(
+        `
+        SELECT
+          a.id AS assignment_id, a.revealed_at, a.gift_status,
+          u.id AS recipient_id, u.name, u.email, u.avatar_color, u.bio_preferences
+        FROM assignments a
+        INNER JOIN users u ON u.id = a.recipient_user_id
+        WHERE a.group_id = $1 AND a.santa_user_id = $2
+        `,
+        [groupId, userId]
+      ),
+      // 2) Incoming gift notice: STRICTLY anonymized (NO santa_user_id, NO name, NO email)
+      db.queryOne<{ id: string; gift_status: GiftStatus }>(
+        `SELECT id, gift_status FROM assignments WHERE group_id = $1 AND recipient_user_id = $2`,
+        [groupId, userId]
+      ),
+    ]);
+
+  const members: GroupMemberView[] = memberRows.map((m) => ({
+    id: m.id,
+    name: m.name,
+    avatarColor: m.avatar_color,
+    wishlistCount: Number(m.wishlist_count),
+    isHost: m.id === group.hostUserId,
+    joinedAt: m.joined_at,
+  }));
+
+  const exclusions: ExclusionRule[] = exclusionRows.map((e) => ({
+    id: e.id,
+    userAId: e.user_a_id,
+    userAName: e.user_a_name,
+    userBId: e.user_b_id,
+    userBName: e.user_b_name,
+  }));
+
+  // NEVER include claimedBySanta so my own surprises stay secret
+  const myWishlist = myWishlistRows.map((row) => mapWishlistRow(row, false));
+  const myPreferences = parsePreferences(userRow?.bio_preferences);
+
+  const [recWishlistRows, outElfRows, inMessages] = await Promise.all([
+    outRow
+      ? db.query<WishlistRow>(
+          `SELECT * FROM wishlist_items WHERE group_id = $1 AND user_id = $2 ORDER BY
+            CASE priority WHEN 'must' THEN 0 WHEN 'nice' THEN 1 ELSE 2 END, created_at DESC`,
+          [groupId, outRow.recipient_id]
+        )
+      : Promise.resolve([] as WishlistRow[]),
+    outRow
+      ? db.query<{
+          id: string;
+          sender_role: "santa" | "giftee";
+          body: string;
+          created_at: string;
+        }>(
+          `SELECT id, sender_role, body, created_at FROM elf_messages WHERE assignment_id = $1 ORDER BY created_at ASC`,
+          [outRow.assignment_id]
+        )
+      : Promise.resolve([]),
+    inRow
+      ? db.query<{
+          id: string;
+          sender_role: "santa" | "giftee";
+          body: string;
+          created_at: string;
+        }>(
+          `SELECT id, sender_role, body, created_at FROM elf_messages WHERE assignment_id = $1 ORDER BY created_at ASC`,
+          [inRow.id]
+        )
+      : Promise.resolve([]),
+  ]);
+
+  const outgoingMatch: OutgoingMatchView | null = outRow
+    ? {
+        assignmentId: outRow.assignment_id,
+        revealedAt: outRow.revealed_at,
+        giftStatus: outRow.gift_status,
+        recipient: {
+          id: outRow.recipient_id,
+          name: outRow.name,
+          email: outRow.email,
+          avatarColor: outRow.avatar_color,
+          preferences: parsePreferences(outRow.bio_preferences),
+        },
+        wishlist: recWishlistRows.map((r) => mapWishlistRow(r, true)),
+        elfMessages: outElfRows.map((m): ElfMessage => ({
+          id: m.id,
+          senderRole: m.sender_role,
+          body: m.body,
+          createdAt: m.created_at,
+        })),
+      }
+    : null;
+
+  const incomingGift: IncomingGiftView | null = inRow
+    ? {
+        giftStatus: inRow.gift_status,
+        elfMessages: inMessages.map((m): ElfMessage => ({
+          id: m.id,
+          senderRole: m.sender_role,
+          body: m.body,
+          createdAt: m.created_at,
+        })),
+      }
+    : null;
+
+  return {
+    group,
+    members,
+    exclusions,
+    myWishlist,
+    myPreferences,
+    outgoingMatch,
+    incomingGift,
+  };
+}

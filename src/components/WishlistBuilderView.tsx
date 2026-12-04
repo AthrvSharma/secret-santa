@@ -1,0 +1,596 @@
+"use client";
+
+import React, { useMemo, useState } from "react";
+import { ExternalLink, Gift, Sparkles } from "lucide-react";
+import {
+  BioPreferences,
+  GroupWorkspaceData,
+  PriorityLevel,
+  PublicUser,
+} from "@/lib/types";
+
+interface WishlistBuilderViewProps {
+  user: PublicUser;
+  workspace: GroupWorkspaceData;
+  busy: boolean;
+  onAddWish: (payload: {
+    title?: string;
+    productUrl: string;
+    priceText?: string;
+    priority?: PriorityLevel;
+  }) => Promise<void>;
+  onDeleteWish: (itemId: string) => Promise<void>;
+  onToggleTopPick: (itemId: string, nextPriority: PriorityLevel) => Promise<void>;
+  onSaveHints: (prefs: BioPreferences) => Promise<void>;
+  onSendIncomingElfReply: (message: string) => Promise<void>;
+}
+
+function parseBudgetNumber(cap: string): number | null {
+  const num = parseFloat(cap.replace(/[^0-9.]/g, ""));
+  return Number.isNaN(num) ? null : num;
+}
+
+export function WishlistBuilderView({
+  user,
+  workspace,
+  busy,
+  onAddWish,
+  onDeleteWish,
+  onToggleTopPick,
+  onSaveHints,
+  onSendIncomingElfReply,
+}: WishlistBuilderViewProps) {
+  const [urlInput, setUrlInput] = useState("");
+  const [priceInput, setPriceInput] = useState("");
+  const [titleInput, setTitleInput] = useState("");
+  const [ogPreview, setOgPreview] = useState<{
+    title: string | null;
+    image: string | null;
+    domain: string | null;
+  } | null>(null);
+  const [checkingOg, setCheckingOg] = useState(false);
+
+  const [prefs, setPrefs] = useState<BioPreferences>(workspace.myPreferences);
+  const [allowElfChat, setAllowElfChat] = useState(true);
+  const [savingHints, setSavingHints] = useState(false);
+  const [elfReply, setElfReply] = useState("");
+
+  const firstName = user.name.split(" ")[0];
+  const budgetNumeric = useMemo(
+    () => parseBudgetNumber(workspace.group.budgetCap),
+    [workspace.group.budgetCap]
+  );
+
+  const parsedInputPrice = useMemo(() => {
+    const num = parseFloat(priceInput.replace(/[^0-9.]/g, ""));
+    return Number.isNaN(num) ? null : num;
+  }, [priceInput]);
+
+  const isOverCap =
+    budgetNumeric !== null &&
+    parsedInputPrice !== null &&
+    parsedInputPrice > budgetNumeric;
+
+  const budgetFillPct = useMemo(() => {
+    if (!budgetNumeric || !parsedInputPrice) return 0;
+    return Math.min(100, Math.round((parsedInputPrice / budgetNumeric) * 100));
+  }, [budgetNumeric, parsedInputPrice]);
+
+  const liveDomain = useMemo(() => {
+    const val = urlInput.trim();
+    if (!val) return null;
+    try {
+      const candidate = /^https?:\/\//i.test(val) ? val : `https://${val}`;
+      return new URL(candidate).hostname.replace(/^www\./i, "");
+    } catch {
+      return null;
+    }
+  }, [urlInput]);
+
+  async function inspectUrlOnBlur() {
+    const val = urlInput.trim();
+    if (!val || !liveDomain) return;
+    setCheckingOg(true);
+    try {
+      const res = await fetch("/api/link-preview", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ url: val }),
+      });
+      if (res.ok) {
+        const data = (await res.json()) as {
+          title?: string | null;
+          image?: string | null;
+          domain?: string | null;
+        };
+        setOgPreview({
+          title: data.title ?? null,
+          image: data.image ?? null,
+          domain: data.domain ?? liveDomain,
+        });
+        if (!titleInput && data.title) {
+          setTitleInput(data.title);
+        }
+      }
+    } finally {
+      setCheckingOg(false);
+    }
+  }
+
+  async function handleSubmitWish(e: React.FormEvent) {
+    e.preventDefault();
+    if (!urlInput.trim() && !titleInput.trim()) return;
+    await onAddWish({
+      title: titleInput.trim() || undefined,
+      productUrl: urlInput.trim(),
+      priceText: priceInput.trim() || undefined,
+      priority: "nice",
+    });
+    setUrlInput("");
+    setPriceInput("");
+    setTitleInput("");
+    setOgPreview(null);
+  }
+
+  async function handleHintsSubmit(e: React.FormEvent) {
+    e.preventDefault();
+    setSavingHints(true);
+    try {
+      await onSaveHints(prefs);
+    } finally {
+      setSavingHints(false);
+    }
+  }
+
+  const count = workspace.myWishlist.length;
+  const statusPillText = isOverCap
+    ? `Over ${workspace.group.budgetCap} Cap`
+    : checkingOg
+    ? "Loading Preview…"
+    : ogPreview?.title
+    ? "Preview Ready"
+    : liveDomain
+    ? "Link Ready"
+    : "Auto-Preview";
+
+  return (
+    <div className="flex flex-col gap-5">
+      {/* Wishlist Header */}
+      <div className="flex flex-wrap items-end justify-between gap-4 px-1">
+        <div>
+          <span className="font-mono text-[11.5px] uppercase tracking-wider text-pine">
+            {workspace.group.name} · {workspace.group.budgetCap} Cap
+          </span>
+          <h1 className="font-display text-display-lg-mobile md:text-display-lg text-frost-ink mt-1">
+            {firstName}&apos;s Wishlist
+          </h1>
+        </div>
+        <span className="px-4 py-1.5 rounded-full bg-white/90 border border-light-outline-variant font-mono text-mono-md text-frost-ink">
+          {count} {count === 1 ? "Item" : "Items"}
+        </span>
+      </div>
+
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+        {/* Left 8 Cols: Composer + Wishlist Grid + Incoming Elf Messages */}
+        <div className="lg:col-span-8 flex flex-col gap-5">
+          {/* Smart Store Link Composer */}
+          <section className="surface-elevated rounded-2xl p-6 flex flex-col gap-4">
+            <form
+              onSubmit={handleSubmitWish}
+              className="grid grid-cols-1 md:grid-cols-12 gap-3 items-end"
+            >
+              <label className="md:col-span-6 flex flex-col gap-1.5">
+                <span className="font-label text-label-md text-frost-ink">
+                  Store Product URL
+                </span>
+                <input
+                  type="url"
+                  value={urlInput}
+                  onChange={(e) => setUrlInput(e.target.value)}
+                  onBlur={inspectUrlOnBlur}
+                  placeholder="https://kinto-usa.com/products/travel-tumbler"
+                  className="w-full rounded-xl bg-light-surface-container-low border border-light-outline-variant px-3.5 py-2.5 text-body-md text-frost-ink placeholder:text-frost-muted/70 focus-visible:ring-2 focus-visible:ring-cranberry outline-none"
+                />
+              </label>
+              <label className="md:col-span-3 flex flex-col gap-1.5">
+                <span className="font-label text-label-md text-frost-ink">
+                  Price
+                </span>
+                <input
+                  type="text"
+                  value={priceInput}
+                  onChange={(e) => setPriceInput(e.target.value)}
+                  placeholder="$28"
+                  className="w-full rounded-xl bg-light-surface-container-low border border-light-outline-variant px-3.5 py-2.5 text-body-md text-frost-ink placeholder:text-frost-muted/70 focus-visible:ring-2 focus-visible:ring-cranberry outline-none tabular-nums"
+                />
+              </label>
+              <div className="md:col-span-3">
+                <button
+                  type="submit"
+                  disabled={busy || (!urlInput.trim() && !titleInput.trim())}
+                  className="btn-wax w-full px-5 py-2.5 rounded-full font-label text-label-md disabled:opacity-55 cursor-pointer"
+                >
+                  Add Wish
+                </button>
+              </div>
+              <label className="md:col-span-12 flex flex-col gap-1">
+                <span className="font-label text-label-sm text-frost-muted">
+                  Gift Name (auto-filled from store link or type your own)
+                </span>
+                <input
+                  type="text"
+                  value={titleInput}
+                  onChange={(e) => setTitleInput(e.target.value)}
+                  placeholder="e.g. Ceramic Travel Mug · Matte Black"
+                  className="w-full rounded-xl bg-light-surface-container-low border border-light-outline-variant px-3.5 py-2 text-body-sm text-frost-ink placeholder:text-frost-muted/70 focus-visible:ring-2 focus-visible:ring-cranberry outline-none"
+                />
+              </label>
+            </form>
+
+            {/* Live Budget Cap Gauge + OG Preview */}
+            <div className="rounded-xl bg-light-surface-container-low border border-light-outline-variant/80 p-3.5 flex flex-col gap-3">
+              {parsedInputPrice !== null && budgetNumeric ? (
+                <div className="flex items-center gap-3">
+                  <div className="flex-1 h-1.5 rounded-full bg-light-surface-container-high overflow-hidden">
+                    <div
+                      className={`h-full rounded-full transition-all duration-200 ${
+                        isOverCap ? "bg-cranberry" : "bg-pine"
+                      }`}
+                      style={{ width: `${budgetFillPct}%` }}
+                    />
+                  </div>
+                  <span
+                    className={`font-mono text-[11px] tabular-nums ${
+                      isOverCap ? "text-cranberry font-semibold" : "text-pine"
+                    }`}
+                  >
+                    ${parsedInputPrice} / {workspace.group.budgetCap}
+                  </span>
+                </div>
+              ) : null}
+
+              <div className="flex items-center justify-between gap-4">
+                <div className="flex items-center gap-3 min-w-0">
+                  {ogPreview?.image ? (
+                    // eslint-disable-next-line @next/next/no-img-element
+                    <img
+                      src={ogPreview.image}
+                      alt="Product preview"
+                      className="w-11 h-11 rounded-lg object-cover border border-light-outline-variant shrink-0"
+                    />
+                  ) : (
+                    <div className="w-11 h-11 rounded-lg bg-white border border-light-outline-variant flex items-center justify-center shrink-0">
+                      <Gift className="w-5 h-5 text-cranberry" aria-hidden="true" />
+                    </div>
+                  )}
+                  <div className="min-w-0">
+                    <p className="font-label text-label-md text-frost-ink truncate">
+                      {ogPreview?.title ||
+                        (liveDomain
+                          ? `Preview from ${liveDomain}`
+                          : "Instant Store Link Preview")}
+                    </p>
+                    <p className="font-body text-body-sm text-frost-muted truncate">
+                      {urlInput.trim() ||
+                        "Paste any store link to preview the item photo and title automatically."}
+                    </p>
+                  </div>
+                </div>
+                <span
+                  className={`px-2.5 py-1 rounded-full font-mono text-[11px] whitespace-nowrap ${
+                    isOverCap
+                      ? "bg-cranberry/10 text-cranberry"
+                      : "bg-pine/10 text-pine"
+                  }`}
+                >
+                  {statusPillText}
+                </span>
+              </div>
+            </div>
+          </section>
+
+          {/* Wishlist Grid */}
+          {workspace.myWishlist.length === 0 ? (
+            <div className="surface-paper rounded-2xl p-8 text-center">
+              <p className="font-title text-title-lg text-frost-ink">
+                No wishlist items added yet
+              </p>
+              <p className="mt-1 font-body text-body-md text-frost-muted">
+                Paste a store link above so your Secret Santa can pick the exact
+                item.
+              </p>
+            </div>
+          ) : (
+            <section className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              {workspace.myWishlist.map((item) => {
+                const isTopPick = item.priority === "must";
+                return (
+                  <article
+                    key={item.id}
+                    className={`surface-elevated rounded-2xl p-4 flex flex-col justify-between gap-3 transition-colors ${
+                      isTopPick ? "border-gold-warm/50" : ""
+                    }`}
+                  >
+                    <div className="flex items-start gap-3.5">
+                      {item.previewImage ? (
+                        // eslint-disable-next-line @next/next/no-img-element
+                        <img
+                          src={item.previewImage}
+                          alt={item.title}
+                          className="w-18 h-18 rounded-xl object-cover border border-light-outline-variant shrink-0 bg-white"
+                        />
+                      ) : (
+                        <div className="w-18 h-18 rounded-xl bg-light-surface-container-low border border-light-outline-variant flex items-center justify-center shrink-0">
+                          <Gift className="w-6 h-6 text-cranberry" aria-hidden="true" />
+                        </div>
+                      )}
+                      <div className="flex flex-col gap-1 min-w-0 flex-1">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-mono text-[11px] text-pine truncate">
+                            {item.previewDomain || "custom wish"}
+                          </span>
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() =>
+                              onToggleTopPick(
+                                item.id,
+                                isTopPick ? "nice" : "must"
+                              )
+                            }
+                            className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full font-label text-[11px] whitespace-nowrap transition cursor-pointer ${
+                              isTopPick
+                                ? "bg-gold-soft text-light-tertiary"
+                                : "bg-light-surface-container text-frost-muted hover:text-frost-ink"
+                            }`}
+                          >
+                            <Sparkles className="w-3 h-3" aria-hidden="true" />
+                            {isTopPick ? "Top Pick" : "Mark Top"}
+                          </button>
+                        </div>
+                        <h3 className="font-title text-title-md text-frost-ink leading-snug">
+                          {item.title}
+                        </h3>
+                        {item.priceText ? (
+                          <span className="font-mono text-mono-md text-cranberry tabular-nums">
+                            {item.priceText}
+                          </span>
+                        ) : null}
+                      </div>
+                    </div>
+
+                    <div className="flex items-center justify-between pt-2.5 border-t border-light-outline-variant/60">
+                      {item.productUrl ? (
+                        <a
+                          href={item.productUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1 font-label text-label-sm text-pine hover:underline"
+                        >
+                          <span>Open Link</span>
+                          <ExternalLink className="w-3.5 h-3.5" aria-hidden="true" />
+                        </a>
+                      ) : (
+                        <span className="font-body text-body-sm text-frost-muted">
+                          Custom item
+                        </span>
+                      )}
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => onDeleteWish(item.id)}
+                        className="font-label text-label-sm text-cranberry hover:underline cursor-pointer"
+                      >
+                        Remove
+                      </button>
+                    </div>
+                  </article>
+                );
+              })}
+            </section>
+          )}
+
+          {/* Anonymous Messages from Incoming Secret Elf */}
+          {workspace.incomingGift &&
+          workspace.incomingGift.elfMessages.length > 0 ? (
+            <section className="surface-elevated rounded-2xl p-6 border-pine/25 flex flex-col gap-4">
+              <div className="flex items-center justify-between gap-2 border-b border-light-outline-variant/65 pb-3">
+                <div>
+                  <span className="font-mono text-[11px] uppercase tracking-wider text-pine">
+                    Santa Identity Sealed
+                  </span>
+                  <h2 className="font-display text-headline-md text-frost-ink">
+                    Messages from Your Secret Elf
+                  </h2>
+                </div>
+                <span className="px-3 py-1 rounded-full bg-pine/10 font-label text-label-sm text-pine capitalize">
+                  {workspace.incomingGift.giftStatus}
+                </span>
+              </div>
+
+              <div className="flex flex-col gap-2.5 max-h-56 overflow-y-auto">
+                {workspace.incomingGift.elfMessages.map((msg) => {
+                  const isMine = msg.senderRole === "giftee";
+                  return (
+                    <div
+                      key={msg.id}
+                      className={`max-w-[85%] rounded-xl px-4 py-2.5 text-body-sm ${
+                        isMine
+                          ? "self-end bg-pine text-white"
+                          : "self-start bg-light-surface-container border border-light-outline-variant text-frost-ink"
+                      }`}
+                    >
+                      <p className="font-label text-[11px] opacity-80 mb-0.5">
+                        {isMine ? "You" : "Your Secret Elf"}
+                      </p>
+                      <p>{msg.body}</p>
+                    </div>
+                  );
+                })}
+              </div>
+
+              <form
+                onSubmit={async (e) => {
+                  e.preventDefault();
+                  if (!elfReply.trim()) return;
+                  await onSendIncomingElfReply(elfReply);
+                  setElfReply("");
+                }}
+                className="flex gap-2"
+              >
+                <input
+                  type="text"
+                  value={elfReply}
+                  onChange={(e) => setElfReply(e.target.value)}
+                  placeholder="Reply anonymously to your Secret Santa…"
+                  className="flex-1 rounded-full bg-light-surface-container-low border border-light-outline-variant px-4 py-2 text-body-sm text-frost-ink outline-none focus-visible:ring-2 focus-visible:ring-pine"
+                />
+                <button
+                  type="submit"
+                  disabled={busy || !elfReply.trim()}
+                  className="px-5 py-2 rounded-full bg-pine text-white font-label text-label-md hover:brightness-110 disabled:opacity-50 cursor-pointer"
+                >
+                  Reply
+                </button>
+              </form>
+            </section>
+          ) : null}
+        </div>
+
+        {/* Right 4 Cols: Gift Hints & Guardrails Folio */}
+        <aside className="lg:col-span-4 surface-elevated rounded-2xl p-6 flex flex-col gap-4">
+          <header className="border-b border-light-outline-variant/65 pb-3">
+            <h2 className="font-display text-headline-md text-frost-ink">
+              Gift Guardrails
+            </h2>
+            <p className="font-body text-body-sm text-frost-muted">
+              Visible only to your assigned Secret Santa.
+            </p>
+          </header>
+
+          <form onSubmit={handleHintsSubmit} className="flex flex-col gap-3.5">
+            <div className="grid grid-cols-2 gap-3">
+              <label className="flex flex-col gap-1">
+                <span className="font-label text-label-sm text-frost-muted">
+                  Shirt Size
+                </span>
+                <input
+                  type="text"
+                  value={prefs.shirtSize}
+                  onChange={(e) =>
+                    setPrefs({ ...prefs, shirtSize: e.target.value })
+                  }
+                  placeholder="Women's M"
+                  className="rounded-xl bg-light-surface-container-low border border-light-outline-variant px-3 py-2 text-body-sm text-frost-ink focus-visible:ring-2 focus-visible:ring-cranberry outline-none"
+                />
+              </label>
+              <label className="flex flex-col gap-1">
+                <span className="font-label text-label-sm text-frost-muted">
+                  Shoe Size
+                </span>
+                <input
+                  type="text"
+                  value={prefs.shoeSize}
+                  onChange={(e) =>
+                    setPrefs({ ...prefs, shoeSize: e.target.value })
+                  }
+                  placeholder="US 8"
+                  className="rounded-xl bg-light-surface-container-low border border-light-outline-variant px-3 py-2 text-body-sm text-frost-ink focus-visible:ring-2 focus-visible:ring-cranberry outline-none"
+                />
+              </label>
+            </div>
+
+            <label className="flex flex-col gap-1">
+              <span className="font-label text-label-sm text-frost-muted">
+                Favorite Treats
+              </span>
+              <input
+                type="text"
+                value={prefs.favoriteTreats}
+                onChange={(e) =>
+                  setPrefs({ ...prefs, favoriteTreats: e.target.value })
+                }
+                placeholder="Dark chocolate, matcha"
+                className="rounded-xl bg-light-surface-container-low border border-light-outline-variant px-3 py-2 text-body-sm text-frost-ink focus-visible:ring-2 focus-visible:ring-cranberry outline-none"
+              />
+            </label>
+
+            <label className="flex flex-col gap-1">
+              <span className="font-label text-label-sm text-frost-muted">
+                Allergies
+              </span>
+              <input
+                type="text"
+                value={prefs.allergies}
+                onChange={(e) =>
+                  setPrefs({ ...prefs, allergies: e.target.value })
+                }
+                placeholder="No peanuts or shellfish"
+                className="rounded-xl bg-light-surface-container-low border border-light-outline-variant px-3 py-2 text-body-sm text-frost-ink focus-visible:ring-2 focus-visible:ring-cranberry outline-none"
+              />
+            </label>
+
+            <label className="flex flex-col gap-1">
+              <span className="font-label text-label-sm text-frost-muted">
+                Dislikes / Avoid
+              </span>
+              <input
+                type="text"
+                value={prefs.dislikes}
+                onChange={(e) =>
+                  setPrefs({ ...prefs, dislikes: e.target.value })
+                }
+                placeholder="Strong floral scents"
+                className="rounded-xl bg-light-surface-container-low border border-light-outline-variant px-3 py-2 text-body-sm text-frost-ink focus-visible:ring-2 focus-visible:ring-cranberry outline-none"
+              />
+            </label>
+
+            <label className="flex flex-col gap-1">
+              <span className="font-label text-label-sm text-frost-muted">
+                Delivery Notes
+              </span>
+              <input
+                type="text"
+                value={prefs.deliveryNote}
+                onChange={(e) =>
+                  setPrefs({ ...prefs, deliveryNote: e.target.value })
+                }
+                placeholder="HQ Desk 4B or concierge"
+                className="rounded-xl bg-light-surface-container-low border border-light-outline-variant px-3 py-2 text-body-sm text-frost-ink focus-visible:ring-2 focus-visible:ring-cranberry outline-none"
+              />
+            </label>
+
+            <div className="flex items-center justify-between gap-3 py-2 border-t border-light-outline-variant/60">
+              <span className="font-label text-label-md text-frost-ink">
+                Allow Anonymous Elf Chat
+              </span>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={allowElfChat}
+                onClick={() => setAllowElfChat((v) => !v)}
+                className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full p-0.5 transition-colors ${
+                  allowElfChat ? "bg-pine" : "bg-light-outline"
+                }`}
+              >
+                <span
+                  className={`pointer-events-none inline-block h-5 w-5 rounded-full bg-white shadow-xs transition-transform ${
+                    allowElfChat ? "translate-x-5" : "translate-x-0"
+                  }`}
+                />
+              </button>
+            </div>
+
+            <button
+              type="submit"
+              disabled={savingHints}
+              className="w-full py-2.5 rounded-full bg-pine text-white font-label text-label-md hover:brightness-110 transition cursor-pointer disabled:opacity-55"
+            >
+              {savingHints ? "Saving Hints…" : "Save Gift Hints"}
+            </button>
+          </form>
+        </aside>
+      </div>
+    </div>
+  );
+}

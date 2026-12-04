@@ -1,0 +1,176 @@
+import test, { after } from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import crypto from "node:crypto";
+
+const tempDbDir = fs.mkdtempSync(path.join(os.tmpdir(), "santa-backend-test-"));
+const tempDbPath = path.join(tempDbDir, "test.db");
+process.env.SANTA_SQLITE_PATH = tempDbPath;
+process.env.SANTA_SEED_DEMO = "false";
+
+import { getDb, prepareSqlForSqlite } from "./db.ts";
+import { generateSecretSantaAssignments } from "./assigner.ts";
+import { getGroupWorkspace, getUserGroups } from "./queries.ts";
+import { sanitizeExternalUrl } from "./link-preview.ts";
+import { EMPTY_PREFERENCES } from "./types.ts";
+
+after(() => {
+  try {
+    fs.rmSync(tempDbDir, { recursive: true, force: true });
+  } catch {
+    // ignore cleanup error
+  }
+});
+
+test("prepareSqlForSqlite rewrites parameters only outside SQL string literals", () => {
+  const sql =
+    "INSERT INTO notes (a, b, c) VALUES ($1, 'literal $1 and ''$2''', $2) WHERE id = $1";
+  const prepared = prepareSqlForSqlite(sql, ["first", "second"]);
+  assert.equal(
+    prepared.sql,
+    "INSERT INTO notes (a, b, c) VALUES (?, 'literal $1 and ''$2''', ?) WHERE id = ?"
+  );
+  assert.deepEqual(prepared.params, ["first", "second", "first"]);
+});
+
+test("sanitizeExternalUrl blocks localhost, private ranges, cloud metadata, and unsafe schemes", () => {
+  const blocked = [
+    "http://localhost:3000",
+    "http://127.0.0.1/admin",
+    "http://169.254.169.254/latest/meta-data/",
+    "http://10.0.0.42",
+    "http://192.168.1.1",
+    "http://172.16.5.9",
+    "http://[::1]:8080",
+    "http://user:pass@example.com",
+    "javascript:alert(1)",
+    "file:///etc/passwd",
+  ];
+  for (const url of blocked) {
+    assert.equal(sanitizeExternalUrl(url), null, `Expected blocked URL: ${url}`);
+  }
+
+  const clean = sanitizeExternalUrl("fellowproducts.com/products/carter");
+  assert.equal(clean?.toString(), "https://fellowproducts.com/products/carter");
+});
+
+test("120 concurrent users join, run batched transactional draw, and enforce strict one-way anonymity", async () => {
+  const db = await getDb();
+  const ping = await db.ping();
+  assert.equal(ping.ok, true);
+
+  const now = new Date().toISOString();
+  const groupId = "stress-circle-120";
+  const hostId = "user-0";
+
+  const userIds: string[] = [];
+  for (let i = 0; i < 120; i++) {
+    const uid = `user-${i}`;
+    userIds.push(uid);
+    await db.execute(
+      `INSERT INTO users (id, name, email, password_hash, avatar_color, bio_preferences, token_version, created_at)
+       VALUES ($1, $2, $3, $4, $5, $6, 1, $7)`,
+      [
+        uid,
+        `Player ${i}`,
+        `player${i}@circle.test`,
+        "hash-stub",
+        "#e11d48",
+        JSON.stringify({ ...EMPTY_PREFERENCES, shirtSize: "M" }),
+        now,
+      ]
+    );
+  }
+
+  await db.execute(
+    `INSERT INTO groups (id, name, invite_code, budget_cap, exchange_date, description, host_user_id, draw_status, created_at)
+     VALUES ($1, $2, $3, '$50', '2026-12-24', 'Stress test', $4, 'open', $5)`,
+    [groupId, "120 Player Gala", "GALA120", hostId, now]
+  );
+
+  // Concurrent transactional joins across all 120 users simultaneously
+  await Promise.all(
+    userIds.map((uid) =>
+      db.transaction(async (tx) => {
+        await tx.execute(
+          `INSERT INTO group_members (id, group_id, user_id, joined_at)
+           VALUES ($1, $2, $3, $4)
+           ON CONFLICT (group_id, user_id) DO NOTHING`,
+          [crypto.randomUUID(), groupId, uid, now]
+        );
+      })
+    )
+  );
+
+  // Add wishlist items & an exclusion pair
+  await db.execute(
+    `INSERT INTO wishlist_items (id, group_id, user_id, title, priority, claimed_by_santa, created_at)
+     VALUES ($1, $2, $3, 'Espresso Grinder', 'must', 1, $4)`,
+    ["wish-host-secret", groupId, hostId, now]
+  );
+
+  await db.execute(
+    `INSERT INTO exclusions (id, group_id, user_a_id, user_b_id, bidirectional)
+     VALUES ($1, $2, $3, $4, 1)`,
+    ["ex-0-1", groupId, "user-0", "user-1"]
+  );
+
+  // Transactional batched draw
+  const t0 = performance.now();
+  await db.transaction(async (tx) => {
+    const pairs = generateSecretSantaAssignments(userIds, [
+      { userAId: "user-0", userBId: "user-1", bidirectional: true },
+    ]);
+    for (let i = 0; i < pairs.length; i += 100) {
+      const chunk = pairs.slice(i, i + 100);
+      const params: unknown[] = [];
+      const placeholders = chunk.map((pair, idx) => {
+        const offset = idx * 4;
+        params.push(
+          crypto.randomUUID(),
+          groupId,
+          pair.santaUserId,
+          pair.recipientUserId
+        );
+        return `($${offset + 1}, $${offset + 2}, $${offset + 3}, $${offset + 4})`;
+      });
+      await tx.execute(
+        `INSERT INTO assignments (id, group_id, santa_user_id, recipient_user_id)
+         VALUES ${placeholders.join(", ")}`,
+        params
+      );
+    }
+    await tx.execute(
+      "UPDATE groups SET draw_status = 'drawn', drawn_at = $1 WHERE id = $2",
+      [now, groupId]
+    );
+  });
+  const drawElapsedMs = performance.now() - t0;
+  assert.ok(drawElapsedMs < 500, `Expected 120-user draw < 500ms, got ${drawElapsedMs}ms`);
+
+  // Verify host workspace: loads cleanly, sees all 120 members,
+  // sees outgoing match != user-1, NEVER sees own claimedBySanta or incoming Santa identity!
+  const hostGroups = await getUserGroups(hostId);
+  assert.equal(hostGroups.length, 1);
+  assert.equal(hostGroups[0].memberCount, 120);
+
+  const ws = await getGroupWorkspace(groupId, hostId);
+  assert.ok(ws);
+  assert.equal(ws.members.length, 120);
+  assert.ok(ws.outgoingMatch);
+  assert.notEqual(ws.outgoingMatch.recipient.id, hostId);
+  assert.notEqual(ws.outgoingMatch.recipient.id, "user-1");
+
+  // Strict one-way secrecy check on owner's wishlist (`claimedBySanta` omitted)
+  assert.equal(ws.myWishlist.length, 1);
+  assert.equal("claimedBySanta" in ws.myWishlist[0], false);
+
+  // Strict one-way secrecy check on incomingGift (only giftStatus + elfMessages)
+  assert.ok(ws.incomingGift);
+  assert.deepEqual(Object.keys(ws.incomingGift).sort(), [
+    "elfMessages",
+    "giftStatus",
+  ]);
+});

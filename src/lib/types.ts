@@ -60,6 +60,10 @@ export function deriveReadableGiftTitle(rawUrl: string): string | null {
       "ip",
       "itm",
       "pd",
+      "pn",
+      "pvid",
+      "prn",
+      "pid",
       "s",
       "search",
       "product",
@@ -84,7 +88,13 @@ export function deriveReadableGiftTitle(rawUrl: string): string | null {
       "ref",
     ]);
 
+    const idMarkers = new Set(["p", "dp", "gp", "ip", "itm", "pd", "pvid", "pid"]);
+
     for (let i = segments.length - 1; i >= 0; i--) {
+      const prevSegment = i > 0 ? segments[i - 1].toLowerCase() : "";
+      if (idMarkers.has(prevSegment)) {
+        continue;
+      }
       const clean = segments[i]
         .replace(/\.(html?|php|aspx?)$/i, "")
         .replace(/[_+]+/g, " ")
@@ -95,6 +105,7 @@ export function deriveReadableGiftTitle(rawUrl: string): string | null {
         singleToken &&
         (/^itm[a-z0-9]{5,}$/i.test(clean) ||
           /^(?=.*[a-z])(?=.*\d)[a-z0-9]{6,28}$/i.test(clean) ||
+          /^[a-f0-9-]{8,}$/i.test(clean) ||
           /^[a-z0-9]{10}$/i.test(clean) ||
           /^\d+$/.test(clean));
       if (

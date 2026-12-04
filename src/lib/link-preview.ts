@@ -191,6 +191,8 @@ const GENERIC_TITLE_PHRASES = [
   "403 forbidden",
   "page not found",
   "are you a robot",
+  "site maintenance",
+  "temporarily unavailable",
 ];
 
 /**
@@ -205,11 +207,92 @@ export function isGenericOrBlockedTitle(
   const cleaned = decodeHtmlEntities(rawTitle).replace(/\s+/g, " ").trim();
   if (cleaned.length < 3) return true;
   const lower = cleaned.toLowerCase();
-  const rootName = domain.replace(/^www\./i, "").split(".")[0]?.toLowerCase() ?? "";
-  if (lower === domain.toLowerCase() || (rootName && lower === rootName)) {
+  const bareDomain = domain.replace(/^www\./i, "").toLowerCase();
+  const bareLower = lower.replace(/^www\./i, "");
+  const rootName = bareDomain.split(".")[0] ?? "";
+  if (
+    bareLower === bareDomain ||
+    lower === domain.toLowerCase() ||
+    (rootName && lower === rootName) ||
+    /^(?:www\.)?[a-z0-9-]+(?:\.[a-z0-9-]+)*\.(?:com|in|co\.in|org|net|io|shop|store)$/i.test(
+      lower
+    )
+  ) {
     return true;
   }
   return GENERIC_TITLE_PHRASES.some((phrase) => lower.includes(phrase));
+}
+
+async function fetchMicrolinkFallback(
+  normalizedUrl: string,
+  domain: string
+): Promise<{ title: string | null; image: string | null }> {
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 3200);
+  try {
+    const endpoint = `https://api.microlink.io/?url=${encodeURIComponent(normalizedUrl)}`;
+    const res = await fetch(endpoint, {
+      signal: controller.signal,
+      headers: { Accept: "application/json" },
+    });
+    if (!res.ok) return { title: null, image: null };
+    const payload = (await res.json()) as {
+      status?: string;
+      data?: {
+        title?: string | null;
+        image?: { url?: string | null } | null;
+        logo?: { url?: string | null } | null;
+      };
+    };
+    if (payload.status !== "success" || !payload.data) {
+      return { title: null, image: null };
+    }
+    const base = new URL(normalizedUrl);
+    const candidateImg = payload.data.image?.url ?? null;
+    const candidateLogo = payload.data.logo?.url ?? null;
+    const validImg =
+      candidateImg && !candidateImg.startsWith("data:")
+        ? resolveHttpImage(candidateImg, base)
+        : null;
+    const validLogo =
+      candidateLogo && !candidateLogo.startsWith("data:")
+        ? resolveHttpImage(candidateLogo, base)
+        : null;
+
+    const rawTitle = payload.data.title ?? null;
+    const cleanTitle =
+      rawTitle && !isGenericOrBlockedTitle(rawTitle, domain)
+        ? decodeHtmlEntities(rawTitle).slice(0, 160)
+        : null;
+
+    return {
+      title: cleanTitle,
+      image: validImg || validLogo,
+    };
+  } catch {
+    return { title: null, image: null };
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
+async function resolveVerifiedStoreFavicon(domain: string): Promise<string | null> {
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 1800);
+  const faviconUrl = `https://t2.gstatic.com/faviconV2?client=SOCIAL&type=FAVICON&fallback_opts=TYPE,SIZE,URL&url=${encodeURIComponent(`https://${domain}`)}&size=128`;
+  try {
+    const res = await fetch(faviconUrl, { signal: controller.signal });
+    const ct = (res.headers.get("content-type") ?? "").toLowerCase();
+    await res.body?.cancel().catch(() => undefined);
+    if (res.ok && ct.startsWith("image/")) {
+      return faviconUrl;
+    }
+    return null;
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timeout);
+  }
 }
 
 function extractFallbackStoreImage(html: string): string | null {
@@ -354,10 +437,13 @@ export async function fetchLinkPreview(rawUrl: string): Promise<LinkPreviewResul
     let res: Response | null = null;
 
     const fallbackTitle = deriveReadableGiftTitle(normalizedUrl);
+    let cleanTitle: string | null = null;
+    let resolvedImage: string | null = null;
+    let blockedOrSparse = false;
 
     for (let hop = 0; hop <= MAX_REDIRECT_HOPS; hop++) {
       const controller = new AbortController();
-      const timeout = setTimeout(() => controller.abort(), 5000);
+      const timeout = setTimeout(() => controller.abort(), 4500);
       try {
         res = await fetch(currentUrl.toString(), {
           signal: controller.signal,
@@ -366,7 +452,7 @@ export async function fetchLinkPreview(rawUrl: string): Promise<LinkPreviewResul
             "User-Agent":
               "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
             Accept:
-              "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+              "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8",
             "Accept-Language": "en-US,en;q=0.9",
           },
         });
@@ -377,25 +463,15 @@ export async function fetchLinkPreview(rawUrl: string): Promise<LinkPreviewResul
       if (res.status >= 300 && res.status < 400) {
         const location = res.headers.get("location");
         if (!location || hop === MAX_REDIRECT_HOPS) {
-          return {
-            valid: true,
-            normalizedUrl,
-            domain,
-            title: fallbackTitle,
-            image: null,
-          };
+          blockedOrSparse = true;
+          break;
         }
         const nextUrl = sanitizeExternalUrl(
           new URL(location, currentUrl).toString()
         );
         if (!nextUrl || !(await isPublicTarget(nextUrl))) {
-          return {
-            valid: true,
-            normalizedUrl,
-            domain,
-            title: fallbackTitle,
-            image: null,
-          };
+          blockedOrSparse = true;
+          break;
         }
         currentUrl = nextUrl;
         continue;
@@ -404,51 +480,63 @@ export async function fetchLinkPreview(rawUrl: string): Promise<LinkPreviewResul
       break;
     }
 
-    if (!res || !res.ok) {
-      return {
-        valid: true,
-        normalizedUrl,
-        domain,
-        title: fallbackTitle,
-        image: null,
-      };
+    const contentType = res?.headers.get("content-type") ?? "";
+    const isChallengeStatus =
+      !res ||
+      !res.ok ||
+      res.status === 202 ||
+      res.status === 403 ||
+      res.status === 429 ||
+      res.status === 503;
+
+    if (
+      res &&
+      !blockedOrSparse &&
+      !isChallengeStatus &&
+      contentType.includes("text/html")
+    ) {
+      const html = await readBoundedText(res, MAX_HTML_BYTES);
+      const ld = extractJsonLdProduct(html);
+      const candidateTitle =
+        ld.title ||
+        extractMeta(html, "og:title") ||
+        extractMeta(html, "twitter:title") ||
+        extractMeta(html, "title") ||
+        html.match(/<title[^>]*>([^<]+)<\/title>/i)?.[1]?.trim() ||
+        null;
+
+      if (candidateTitle && !isGenericOrBlockedTitle(candidateTitle, domain)) {
+        cleanTitle = decodeHtmlEntities(candidateTitle).slice(0, 160);
+      }
+
+      const rawImage =
+        extractMeta(html, "og:image:secure_url") ||
+        extractMeta(html, "og:image:url") ||
+        extractMeta(html, "og:image") ||
+        extractMeta(html, "twitter:image:src") ||
+        extractMeta(html, "twitter:image") ||
+        ld.image ||
+        extractFallbackStoreImage(html);
+      resolvedImage = resolveHttpImage(rawImage, currentUrl);
+
+      if (html.length < 3500 && !resolvedImage) {
+        blockedOrSparse = true;
+      }
+    } else {
+      blockedOrSparse = true;
     }
 
-    const contentType = res.headers.get("content-type") ?? "";
-    if (!contentType.includes("text/html")) {
-      return {
-        valid: true,
-        normalizedUrl,
-        domain,
-        title: fallbackTitle,
-        image: null,
-      };
+    // Tier 2: Enrich missing title or photo on WAF-protected retailers (Amazon, Zepto, etc.)
+    if (blockedOrSparse || !resolvedImage || !cleanTitle) {
+      const ml = await fetchMicrolinkFallback(normalizedUrl, domain);
+      if (!cleanTitle && ml.title) cleanTitle = ml.title;
+      if (!resolvedImage && ml.image) resolvedImage = ml.image;
     }
 
-    const html = await readBoundedText(res, MAX_HTML_BYTES);
-    const ld = extractJsonLdProduct(html);
-    const candidateTitle =
-      ld.title ||
-      extractMeta(html, "og:title") ||
-      extractMeta(html, "twitter:title") ||
-      extractMeta(html, "title") ||
-      html.match(/<title[^>]*>([^<]+)<\/title>/i)?.[1]?.trim() ||
-      null;
-
-    const cleanTitle =
-      candidateTitle && !isGenericOrBlockedTitle(candidateTitle, domain)
-        ? decodeHtmlEntities(candidateTitle).slice(0, 160)
-        : fallbackTitle;
-
-    const rawImage =
-      extractMeta(html, "og:image:secure_url") ||
-      extractMeta(html, "og:image:url") ||
-      extractMeta(html, "og:image") ||
-      extractMeta(html, "twitter:image:src") ||
-      extractMeta(html, "twitter:image") ||
-      ld.image ||
-      extractFallbackStoreImage(html);
-    const resolvedImage = resolveHttpImage(rawImage, currentUrl);
+    // Tier 3: Verified high-res storefront icon when page hides image metadata cleanly
+    if (!resolvedImage) {
+      resolvedImage = await resolveVerifiedStoreFavicon(domain);
+    }
 
     return {
       valid: true,
@@ -458,12 +546,13 @@ export async function fetchLinkPreview(rawUrl: string): Promise<LinkPreviewResul
       image: resolvedImage,
     };
   } catch {
+    const fallbackImg = await resolveVerifiedStoreFavicon(domain).catch(() => null);
     return {
       valid: true,
       normalizedUrl,
       domain,
       title: deriveReadableGiftTitle(normalizedUrl),
-      image: null,
+      image: fallbackImg,
     };
   }
 }

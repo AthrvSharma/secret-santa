@@ -53,7 +53,10 @@ export function WishlistBuilderView({
   const [previewError, setPreviewError] = useState<string | null>(null);
   const [previewImgFailed, setPreviewImgFailed] = useState(false);
   const [brokenImgIds, setBrokenImgIds] = useState<Record<string, boolean>>({});
+  const [hydratedImages, setHydratedImages] = useState<Record<string, string>>({});
   const lastFetchedUrlRef = useRef<string>("");
+  const lastAutoFilledTitleRef = useRef<string>("");
+  const hydratedIdsRef = useRef<Set<string>>(new Set());
   const titleInputRef = useRef<string>(titleInput);
   titleInputRef.current = titleInput;
 
@@ -134,8 +137,13 @@ export function WishlistBuilderView({
               image: data.image ?? null,
               domain: data.domain ?? liveDomain,
             });
-            if (data.title && !titleInputRef.current.trim()) {
+            if (
+              data.title &&
+              (!titleInputRef.current.trim() ||
+                titleInputRef.current.trim() === lastAutoFilledTitleRef.current)
+            ) {
               setTitleInput(data.title);
+              lastAutoFilledTitleRef.current = data.title;
             }
           } else {
             setOgPreview(null);
@@ -150,13 +158,51 @@ export function WishlistBuilderView({
       [liveDomain, urlInput]
     );
 
+  // Automatically enrich older saved wishlist items whose thumbnail was missing
+  useEffect(() => {
+    const missing = workspace.myWishlist
+      .filter(
+        (item) =>
+          Boolean(item.productUrl) &&
+          !item.previewImage &&
+          !hydratedIdsRef.current.has(item.id)
+      )
+      .slice(0, 4);
+
+    if (missing.length === 0) return;
+
+    let cancelled = false;
+    for (const item of missing) {
+      hydratedIdsRef.current.add(item.id);
+      void fetch("/api/link-preview", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ url: item.productUrl }),
+      })
+        .then((r) => (r.ok ? r.json() : null))
+        .then((data: { image?: string | null } | null) => {
+          if (!cancelled && data?.image) {
+            setHydratedImages((prev) => ({
+              ...prev,
+              [item.id]: data.image as string,
+            }));
+          }
+        })
+        .catch(() => undefined);
+    }
+
+    return () => {
+      cancelled = true;
+    };
+  }, [workspace.myWishlist]);
+
   // Automatic debounced live URL preview when pasting/typing a store link
   useEffect(() => {
     const val = urlInput.trim();
     if (!val || !liveDomain || !val.includes(".")) return;
     const timer = setTimeout(() => {
       void inspectUrl(false);
-    }, 350);
+    }, 280);
     return () => clearTimeout(timer);
   }, [inspectUrl, liveDomain, urlInput]);
 
@@ -176,6 +222,7 @@ export function WishlistBuilderView({
     setPreviewError(null);
     setPreviewImgFailed(false);
     lastFetchedUrlRef.current = "";
+    lastAutoFilledTitleRef.current = "";
   }
 
   async function handleHintsSubmit(e: React.FormEvent) {
@@ -386,7 +433,7 @@ export function WishlistBuilderView({
                   >
                     <div className="flex items-start gap-3.5">
                       <StoreWishThumbnail
-                        image={item.previewImage}
+                        image={item.previewImage || hydratedImages[item.id] || null}
                         domain={item.previewDomain}
                         title={item.title}
                         broken={Boolean(brokenImgIds[item.id])}

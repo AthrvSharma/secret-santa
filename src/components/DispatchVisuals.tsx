@@ -459,7 +459,10 @@ export function StoreWishThumbnail({
 
   const showImg = Boolean(image && !broken);
   const isBadgeIcon = Boolean(
-    image && /(?:app-icon|favicon|apple-touch|logo_lite|logo)/i.test(image)
+    image &&
+      /(?:app-icon|favicon|faviconV2|gstatic\.com|apple-touch|logo_lite|logo)/i.test(
+        image
+      )
   );
 
   const cleanDomain = (domain ?? "").replace(/^www\./i, "");

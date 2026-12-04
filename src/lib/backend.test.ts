@@ -77,6 +77,10 @@ test("deriveReadableGiftTitle extracts clean product titles from URL paths", () 
     "Sony WH 1000XM5"
   );
   assert.equal(
+    deriveReadableGiftTitle("https://www.zeptonow.com/pn/boat-rockerz-450/pvid/abc"),
+    "Boat Rockerz 450"
+  );
+  assert.equal(
     deriveReadableGiftTitle("https://www.flipkart.com/search?q=wireless+headphones"),
     "Wireless Headphones"
   );
@@ -92,6 +96,8 @@ test("isGenericOrBlockedTitle filters storefront homepage and bot-check titles",
   );
   assert.equal(isGenericOrBlockedTitle("Robot Check", "amazon.in"), true);
   assert.equal(isGenericOrBlockedTitle("Flipkart.com", "flipkart.com"), true);
+  assert.equal(isGenericOrBlockedTitle("www.zeptonow.com", "zepto.com"), true);
+  assert.equal(isGenericOrBlockedTitle("Site Maintenance", "myntra.com"), true);
   assert.equal(
     isGenericOrBlockedTitle("Carter Move Mug | Fellow Official Store", "fellowproducts.com"),
     false

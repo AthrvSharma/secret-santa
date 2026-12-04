@@ -1,20 +1,20 @@
 import type { Metadata } from "next";
 import {
-  Bodoni_Moda,
-  Hanken_Grotesk,
   JetBrains_Mono,
+  Playfair_Display,
+  Plus_Jakarta_Sans,
 } from "next/font/google";
 import "./globals.css";
 
-const bodoniModa = Bodoni_Moda({
+const playfairDisplay = Playfair_Display({
   subsets: ["latin"],
-  weight: ["400", "500", "600", "700"],
+  weight: ["500", "600", "700", "800", "900"],
   style: ["normal", "italic"],
   variable: "--font-serif",
   display: "swap",
 });
 
-const hankenGrotesk = Hanken_Grotesk({
+const plusJakartaSans = Plus_Jakarta_Sans({
   subsets: ["latin"],
   weight: ["400", "500", "600", "700"],
   variable: "--font-sans",
@@ -42,7 +42,7 @@ export default function RootLayout({
   return (
     <html
       lang="en"
-      className={`${bodoniModa.variable} ${hankenGrotesk.variable} ${jetbrainsMono.variable}`}
+      className={`${playfairDisplay.variable} ${plusJakartaSans.variable} ${jetbrainsMono.variable}`}
     >
       <body className="min-h-screen font-body text-frost-ink overflow-x-clip relative bg-frost-canvas selection:bg-cranberry/15 selection:text-cranberry antialiased">
         {/* Sunlit Snowy Alpine Backdrop (Unified Grade) */}

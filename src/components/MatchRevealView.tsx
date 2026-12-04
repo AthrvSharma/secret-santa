@@ -2,11 +2,11 @@
 
 import React, { useEffect, useRef, useState } from "react";
 import dynamic from "next/dynamic";
-import { Check, ExternalLink, Gift, Lock, Sparkles } from "lucide-react";
+import { Check, ExternalLink, Lock, Sparkles } from "lucide-react";
 import { GiftStatus, GroupWorkspaceData } from "@/lib/types";
 import { playAtelierChime } from "@/lib/motion";
 import { BurstCanvas } from "./BurstCanvas";
-import { CrimsonWaxSeal } from "./DispatchVisuals";
+import { CrimsonWaxSeal, StoreWishThumbnail } from "./DispatchVisuals";
 import { usePrefersReducedMotion } from "./KineticText";
 
 const RevealEnvelope3D = dynamic(
@@ -73,7 +73,7 @@ export function MatchRevealView({
           <span className="px-3.5 py-1 rounded-full bg-pine/10 font-mono text-[11.5px] uppercase tracking-wider text-pine">
             {workspace.group.name} · Open
           </span>
-          <h1 className="font-display text-display-lg-mobile md:text-display-lg text-frost-ink">
+          <h1 className="font-display text-display-lg-mobile md:text-display-lg text-frost-ink text-display-3d">
             Names haven&apos;t been drawn yet.
           </h1>
           <p className="font-body text-body-md text-frost-secondary max-w-md">
@@ -187,7 +187,7 @@ export function MatchRevealView({
               <span className="px-3.5 py-1 rounded-full bg-pine/10 font-mono text-[11px] uppercase tracking-wider text-pine">
                 {workspace.group.name} · Outgoing Match
               </span>
-              <h1 className="font-display text-display-lg-mobile md:text-display-lg text-frost-ink text-balance">
+              <h1 className="font-display text-display-lg-mobile md:text-display-lg text-frost-ink text-balance text-display-3d">
                 Your Secret Match Envelope
               </h1>
               <p className="font-body text-body-md text-frost-secondary max-w-md">
@@ -272,7 +272,7 @@ export function MatchRevealView({
                     <span className="font-mono text-[11px] uppercase tracking-wider text-cranberry">
                       {workspace.group.name} · {workspace.group.budgetCap} Cap
                     </span>
-                    <h2 className="font-display text-headline-lg text-frost-ink">
+                    <h2 className="font-display text-headline-lg text-frost-ink text-display-3d">
                       You are Santa for {match.recipient.name}
                     </h2>
                   </div>
@@ -342,24 +342,19 @@ export function MatchRevealView({
                           className="py-3.5 flex flex-wrap items-center justify-between gap-3"
                         >
                           <div className="flex items-center gap-3 min-w-0">
-                            {item.previewImage && !brokenImgIds[item.id] ? (
-                              // eslint-disable-next-line @next/next/no-img-element
-                              <img
-                                src={item.previewImage}
-                                alt={item.title}
-                                onError={() =>
-                                  setBrokenImgIds((prev) => ({
-                                    ...prev,
-                                    [item.id]: true,
-                                  }))
-                                }
-                                className="w-12 h-12 rounded-xl object-cover border border-light-outline-variant shrink-0 bg-white"
-                              />
-                            ) : (
-                              <div className="w-12 h-12 rounded-xl bg-light-surface-container border border-light-outline-variant flex items-center justify-center shrink-0">
-                                <Gift className="w-5 h-5 text-cranberry" aria-hidden="true" />
-                              </div>
-                            )}
+                            <StoreWishThumbnail
+                              image={item.previewImage}
+                              domain={item.previewDomain}
+                              title={item.title}
+                              broken={Boolean(brokenImgIds[item.id])}
+                              onBroken={() =>
+                                setBrokenImgIds((prev) => ({
+                                  ...prev,
+                                  [item.id]: true,
+                                }))
+                              }
+                              size="md"
+                            />
                             <div className="min-w-0">
                               <div className="flex flex-wrap items-center gap-2">
                                 <p className="font-title text-title-md text-frost-ink truncate">

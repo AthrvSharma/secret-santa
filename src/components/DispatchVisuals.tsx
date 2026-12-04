@@ -429,3 +429,73 @@ export function AtelierBellsSvg({ ringing }: { ringing: boolean }) {
     </svg>
   );
 }
+
+/**
+ * Shared Wishlist / Store Preview Thumbnail:
+ * Displays extracted product photos or store badges cleanly, falling back to an
+ * embossed storefront crest monogram when a retailer hides product imagery.
+ */
+export function StoreWishThumbnail({
+  image,
+  domain,
+  title,
+  broken = false,
+  onBroken,
+  size = "md",
+}: {
+  image?: string | null;
+  domain?: string | null;
+  title: string;
+  broken?: boolean;
+  onBroken?: () => void;
+  size?: "sm" | "md" | "lg";
+}) {
+  const sizeClass =
+    size === "lg"
+      ? "w-18 h-18 rounded-xl"
+      : size === "md"
+      ? "w-12 h-12 rounded-xl"
+      : "w-11 h-11 rounded-lg";
+
+  const showImg = Boolean(image && !broken);
+  const isBadgeIcon = Boolean(
+    image && /(?:app-icon|favicon|apple-touch|logo_lite|logo)/i.test(image)
+  );
+
+  const cleanDomain = (domain ?? "").replace(/^www\./i, "");
+  const root = cleanDomain.split(".")[0] ?? "";
+  const monogram = root
+    ? root.slice(0, 2).toUpperCase()
+    : "G";
+
+  if (showImg && image) {
+    return (
+      // eslint-disable-next-line @next/next/no-img-element
+      <img
+        src={image}
+        alt={title}
+        onError={onBroken}
+        className={`${sizeClass} ${
+          isBadgeIcon ? "object-contain p-1.5" : "object-cover"
+        } border border-light-outline-variant shrink-0 bg-white shadow-xs`}
+      />
+    );
+  }
+
+  return (
+    <div
+      className={`${sizeClass} relative border border-light-outline-variant/90 bg-gradient-to-br from-[#FFFFFF] via-[#F4F8FC] to-[#E6EFF7] shadow-xs flex flex-col items-center justify-center shrink-0 overflow-hidden`}
+      aria-hidden="true"
+    >
+      <span className="font-display font-bold text-pine tracking-tight text-sm leading-none">
+        {monogram}
+      </span>
+      {cleanDomain ? (
+        <span className="mt-0.5 font-mono text-[8px] uppercase tracking-wider text-frost-muted max-w-[90%] truncate">
+          {cleanDomain.split(".")[0]}
+        </span>
+      ) : null}
+      <span className="absolute top-1 right-1 w-1.5 h-1.5 rounded-full bg-cranberry" />
+    </div>
+  );
+}

@@ -8,6 +8,7 @@ import {
   PriorityLevel,
   PublicUser,
 } from "@/lib/types";
+import { StoreWishThumbnail } from "./DispatchVisuals";
 
 interface WishlistBuilderViewProps {
   user: PublicUser;
@@ -53,6 +54,8 @@ export function WishlistBuilderView({
   const [previewImgFailed, setPreviewImgFailed] = useState(false);
   const [brokenImgIds, setBrokenImgIds] = useState<Record<string, boolean>>({});
   const lastFetchedUrlRef = useRef<string>("");
+  const titleInputRef = useRef<string>(titleInput);
+  titleInputRef.current = titleInput;
 
   const [prefs, setPrefs] = useState<BioPreferences>(workspace.myPreferences);
   const [savingHints, setSavingHints] = useState(false);
@@ -125,27 +128,27 @@ export function WishlistBuilderView({
           image?: string | null;
           domain?: string | null;
         };
-        if (res.ok) {
-          setOgPreview({
-            title: data.title ?? null,
-            image: data.image ?? null,
-            domain: data.domain ?? liveDomain,
-          });
-          if (data.title && !titleInput.trim()) {
-            setTitleInput(data.title);
+          if (res.ok) {
+            setOgPreview({
+              title: data.title ?? null,
+              image: data.image ?? null,
+              domain: data.domain ?? liveDomain,
+            });
+            if (data.title && !titleInputRef.current.trim()) {
+              setTitleInput(data.title);
+            }
+          } else {
+            setOgPreview(null);
+            setPreviewError(data.error || "Unable to preview that URL.");
           }
-        } else {
-          setOgPreview(null);
-          setPreviewError(data.error || "Unable to preview that URL.");
+        } catch {
+          setPreviewError("Unable to reach preview service.");
+        } finally {
+          setCheckingOg(false);
         }
-      } catch {
-        setPreviewError("Unable to reach preview service.");
-      } finally {
-        setCheckingOg(false);
-      }
-    },
-    [liveDomain, titleInput, urlInput]
-  );
+      },
+      [liveDomain, urlInput]
+    );
 
   // Automatic debounced live URL preview when pasting/typing a store link
   useEffect(() => {
@@ -153,7 +156,7 @@ export function WishlistBuilderView({
     if (!val || !liveDomain || !val.includes(".")) return;
     const timer = setTimeout(() => {
       void inspectUrl(false);
-    }, 550);
+    }, 350);
     return () => clearTimeout(timer);
   }, [inspectUrl, liveDomain, urlInput]);
 
@@ -204,7 +207,7 @@ export function WishlistBuilderView({
           <span className="font-mono text-[11.5px] uppercase tracking-wider text-pine">
             {workspace.group.name} · {workspace.group.budgetCap} Cap
           </span>
-          <h1 className="font-display text-display-lg-mobile md:text-display-lg text-frost-ink mt-1">
+          <h1 className="font-display text-display-lg-mobile md:text-display-lg text-frost-ink mt-1 text-display-3d">
             {firstName}&apos;s Wishlist
           </h1>
         </div>
@@ -227,9 +230,13 @@ export function WishlistBuilderView({
                   Store Product URL
                 </span>
                 <input
-                  type="url"
+                  type="text"
+                  inputMode="url"
                   value={urlInput}
-                  onChange={(e) => setUrlInput(e.target.value)}
+                  onChange={(e) => {
+                    setUrlInput(e.target.value);
+                    setPreviewError(null);
+                  }}
                   onBlur={() => void inspectUrl(false)}
                   placeholder="https://kinto-usa.com/products/travel-tumbler"
                   className="w-full rounded-xl bg-light-surface-container-low border border-light-outline-variant px-3.5 py-2.5 text-body-md text-frost-ink placeholder:text-frost-muted/70 focus-visible:ring-2 focus-visible:ring-cranberry outline-none"
@@ -294,13 +301,14 @@ export function WishlistBuilderView({
 
               <div className="flex items-center justify-between gap-4">
                 <div className="flex items-center gap-3 min-w-0">
-                  {ogPreview?.image && !previewImgFailed ? (
-                    // eslint-disable-next-line @next/next/no-img-element
-                    <img
-                      src={ogPreview.image}
-                      alt="Product preview"
-                      onError={() => setPreviewImgFailed(true)}
-                      className="w-11 h-11 rounded-lg object-cover border border-light-outline-variant shrink-0 bg-white"
+                  {ogPreview || liveDomain ? (
+                    <StoreWishThumbnail
+                      image={ogPreview?.image}
+                      domain={ogPreview?.domain ?? liveDomain}
+                      title={ogPreview?.title || liveDomain || "Store Preview"}
+                      broken={previewImgFailed}
+                      onBroken={() => setPreviewImgFailed(true)}
+                      size="sm"
                     />
                   ) : (
                     <div className="w-11 h-11 rounded-lg bg-white border border-light-outline-variant flex items-center justify-center shrink-0">
@@ -313,7 +321,7 @@ export function WishlistBuilderView({
                         ? "Preview unavailable"
                         : ogPreview?.title ||
                           (liveDomain
-                            ? `Preview from ${liveDomain}`
+                            ? `Previewing ${liveDomain}…`
                             : "Instant Store Link Preview")}
                     </p>
                     <p
@@ -322,7 +330,9 @@ export function WishlistBuilderView({
                       }`}
                     >
                       {previewError ||
-                        urlInput.trim() ||
+                        (ogPreview && !ogPreview.image
+                          ? `Verified ${ogPreview.domain ?? liveDomain} link · storefront hides product image`
+                          : urlInput.trim()) ||
                         "Paste any store link to preview the item photo and title automatically."}
                     </p>
                   </div>
@@ -375,24 +385,19 @@ export function WishlistBuilderView({
                     }`}
                   >
                     <div className="flex items-start gap-3.5">
-                      {item.previewImage && !brokenImgIds[item.id] ? (
-                        // eslint-disable-next-line @next/next/no-img-element
-                        <img
-                          src={item.previewImage}
-                          alt={item.title}
-                          onError={() =>
-                            setBrokenImgIds((prev) => ({
-                              ...prev,
-                              [item.id]: true,
-                            }))
-                          }
-                          className="w-18 h-18 rounded-xl object-cover border border-light-outline-variant shrink-0 bg-white"
-                        />
-                      ) : (
-                        <div className="w-18 h-18 rounded-xl bg-light-surface-container-low border border-light-outline-variant flex items-center justify-center shrink-0">
-                          <Gift className="w-6 h-6 text-cranberry" aria-hidden="true" />
-                        </div>
-                      )}
+                      <StoreWishThumbnail
+                        image={item.previewImage}
+                        domain={item.previewDomain}
+                        title={item.title}
+                        broken={Boolean(brokenImgIds[item.id])}
+                        onBroken={() =>
+                          setBrokenImgIds((prev) => ({
+                            ...prev,
+                            [item.id]: true,
+                          }))
+                        }
+                        size="lg"
+                      />
                       <div className="flex flex-col gap-1 min-w-0 flex-1">
                         <div className="flex items-center justify-between gap-2">
                           <span className="font-mono text-[11px] text-pine truncate">

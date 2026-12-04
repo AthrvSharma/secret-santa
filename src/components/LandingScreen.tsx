@@ -32,6 +32,7 @@ import {
   AtelierBellsSvg,
   CrimsonWaxSeal,
   DerangementRing,
+  StoreWishThumbnail,
 } from "./DispatchVisuals";
 
 const HeroScene3D = dynamic(
@@ -448,7 +449,7 @@ export function LandingScreen({ isAuthenticated = false }: LandingScreenProps) {
             className="inline-flex items-center gap-2.5 focus-visible:outline-2 focus-visible:outline-cranberry focus-visible:outline-offset-4 rounded-full"
           >
             <span className="w-3 h-3 rounded-full bg-cranberry shadow-[0_0_0_3px_rgba(158,22,33,0.14)]" />
-            <span className="font-display text-[1.25rem] font-semibold tracking-tight text-frost-ink">
+            <span className="font-display text-[1.32rem] font-bold tracking-tight text-frost-ink">
               Secret Santa
             </span>
           </Link>
@@ -555,10 +556,10 @@ export function LandingScreen({ isAuthenticated = false }: LandingScreenProps) {
                 aria-label="Give Without Giving Away"
               >
                 <span className="mask-line hero-mask-line">
-                  <span>Give Without</span>
+                  <span className="text-display-3d">Give Without</span>
                 </span>
                 <span className="mask-line hero-mask-line">
-                  <span className="italic font-normal text-cranberry">
+                  <span className="italic font-bold text-cranberry text-display-3d-cranberry">
                     Giving Away
                   </span>
                 </span>
@@ -711,7 +712,7 @@ export function LandingScreen({ isAuthenticated = false }: LandingScreenProps) {
             </div>
 
             <div className="lg:col-span-7 flex flex-col gap-6">
-              <h2 className="font-display text-display-lg-mobile sm:text-display-lg text-frost-ink">
+              <h2 className="font-display text-display-lg-mobile sm:text-display-lg text-frost-ink text-display-3d">
                 Every circle solves a constraint-safe cycle.
               </h2>
 
@@ -804,7 +805,7 @@ export function LandingScreen({ isAuthenticated = false }: LandingScreenProps) {
                 <ReadFillStatement
                   text="Only you can see who you are buying for. Not even the circle organizer knows who drew your name—so every surprise stays pure until gift night."
                   progress={reduced ? 1 : readFillProgress}
-                  className="font-display text-[2rem] sm:text-[2.75rem] leading-[1.1] tracking-[-0.02em] text-white"
+                  className="font-display text-[2rem] sm:text-[2.75rem] leading-[1.1] tracking-[-0.02em] text-white text-display-3d-gold"
                 />
               </div>
 
@@ -1062,7 +1063,8 @@ export function LandingScreen({ isAuthenticated = false }: LandingScreenProps) {
                       Paste Any Store URL
                     </span>
                     <input
-                      type="url"
+                      type="text"
+                      inputMode="url"
                       value={sampleUrl}
                       onChange={(e) => setSampleUrl(e.target.value)}
                       placeholder="https://store.example.com/products/travel-mug"
@@ -1103,9 +1105,11 @@ export function LandingScreen({ isAuthenticated = false }: LandingScreenProps) {
 
                 <div className="lg:col-span-6 border-t-2 border-pine pt-4 flex items-center justify-between gap-4">
                   <div className="flex items-center gap-3.5 min-w-0">
-                    <div className="w-12 h-12 rounded-xl bg-light-surface-container flex items-center justify-center shrink-0">
-                      <Gift className="w-5 h-5 text-cranberry" aria-hidden="true" />
-                    </div>
+                    <StoreWishThumbnail
+                      domain={previewInfo.domain}
+                      title={previewInfo.title}
+                      size="md"
+                    />
                     <div className="min-w-0">
                       <span className="font-mono text-mono-md text-pine">
                         {previewInfo.domain}
@@ -1135,7 +1139,7 @@ export function LandingScreen({ isAuthenticated = false }: LandingScreenProps) {
           data-scene="finale"
           className="px-4 sm:px-6 max-w-[1180px] w-full mx-auto text-center flex flex-col items-center gap-6 py-10"
         >
-          <h2 className="font-display text-display-lg-mobile sm:text-display-lg text-frost-ink">
+          <h2 className="font-display text-display-lg-mobile sm:text-display-lg text-frost-ink text-display-3d">
             Ready for the exchange.
           </h2>
           <Link

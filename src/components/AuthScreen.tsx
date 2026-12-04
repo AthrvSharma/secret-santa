@@ -105,7 +105,7 @@ export function AuthScreen({ initialInviteCode = "" }: AuthScreenProps) {
                 Private &amp; Secret Circles
               </span>
             </div>
-            <h1 className="font-display text-display-lg-mobile sm:text-display-lg text-white">
+            <h1 className="font-display text-display-lg-mobile sm:text-display-lg text-white text-display-3d-gold">
               Your private exchange desk.
             </h1>
             <p className="font-body text-body-md text-white/75">

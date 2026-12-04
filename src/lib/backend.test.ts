@@ -13,7 +13,7 @@ process.env.SANTA_SEED_DEMO = "false";
 import { getDb, prepareSqlForSqlite } from "./db.ts";
 import { generateSecretSantaAssignments } from "./assigner.ts";
 import { getGroupWorkspace, getUserGroups } from "./queries.ts";
-import { sanitizeExternalUrl } from "./link-preview.ts";
+import { isGenericOrBlockedTitle, sanitizeExternalUrl } from "./link-preview.ts";
 import { deriveReadableGiftTitle, EMPTY_PREFERENCES } from "./types.ts";
 import bcrypt from "bcryptjs";
 
@@ -65,6 +65,36 @@ test("deriveReadableGiftTitle extracts clean product titles from URL paths", () 
   assert.equal(
     deriveReadableGiftTitle("https://www.leuchtturm1917.us/notebook-classic.html"),
     "Notebook Classic"
+  );
+  assert.equal(
+    deriveReadableGiftTitle(
+      "https://www.flipkart.com/boat-rockerz-450-bluetooth-headset/p/itmf457212583804"
+    ),
+    "Boat Rockerz 450 Bluetooth Headset"
+  );
+  assert.equal(
+    deriveReadableGiftTitle("https://www.amazon.in/Sony-WH-1000XM5/dp/B09XS7JWHH"),
+    "Sony WH 1000XM5"
+  );
+  assert.equal(
+    deriveReadableGiftTitle("https://www.flipkart.com/search?q=wireless+headphones"),
+    "Wireless Headphones"
+  );
+});
+
+test("isGenericOrBlockedTitle filters storefront homepage and bot-check titles", () => {
+  assert.equal(
+    isGenericOrBlockedTitle(
+      "Buy Products Online at Best Price in India - All Categories | Flipkart.com",
+      "flipkart.com"
+    ),
+    true
+  );
+  assert.equal(isGenericOrBlockedTitle("Robot Check", "amazon.in"), true);
+  assert.equal(isGenericOrBlockedTitle("Flipkart.com", "flipkart.com"), true);
+  assert.equal(
+    isGenericOrBlockedTitle("Carter Move Mug | Fellow Official Store", "fellowproducts.com"),
+    false
   );
 });
 

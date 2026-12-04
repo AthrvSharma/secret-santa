@@ -58,6 +58,10 @@ export function deriveReadableGiftTitle(rawUrl: string): string | null {
       "dp",
       "gp",
       "ip",
+      "itm",
+      "pd",
+      "s",
+      "search",
       "product",
       "products",
       "shop",
@@ -66,12 +70,18 @@ export function deriveReadableGiftTitle(rawUrl: string): string | null {
       "collections",
       "collection",
       "catalog",
+      "cat",
+      "c",
+      "b",
       "us",
+      "in",
+      "uk",
       "en",
       "en-us",
       "buy",
       "detail",
       "details",
+      "ref",
     ]);
 
     for (let i = segments.length - 1; i >= 0; i--) {
@@ -80,13 +90,30 @@ export function deriveReadableGiftTitle(rawUrl: string): string | null {
         .replace(/[_+]+/g, " ")
         .replace(/-/g, " ")
         .trim();
+      const singleToken = !clean.includes(" ");
+      const isOpaqueSku =
+        singleToken &&
+        (/^itm[a-z0-9]{5,}$/i.test(clean) ||
+          /^(?=.*[a-z])(?=.*\d)[a-z0-9]{6,28}$/i.test(clean) ||
+          /^[a-z0-9]{10}$/i.test(clean) ||
+          /^\d+$/.test(clean));
       if (
         clean.length >= 3 &&
         !ignored.has(clean.toLowerCase()) &&
-        !/^[a-z0-9]{10}$/i.test(clean) &&
-        !/^\d+$/.test(clean)
+        !isOpaqueSku
       ) {
         return clean
+          .replace(/\s+/g, " ")
+          .replace(/\b\w/g, (ch) => ch.toUpperCase())
+          .slice(0, 120);
+      }
+    }
+
+    for (const paramKey of ["q", "k", "keywords", "query"]) {
+      const q = parsed.searchParams.get(paramKey)?.trim();
+      if (q && q.length >= 2) {
+        return q
+          .replace(/[-_+]+/g, " ")
           .replace(/\s+/g, " ")
           .replace(/\b\w/g, (ch) => ch.toUpperCase())
           .slice(0, 120);

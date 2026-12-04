@@ -134,7 +134,7 @@ export function CircleDashboardView({
                 : "Awaiting Random Draw · Santa Sealed"}
             </span>
           </div>
-          <h1 className="font-display text-headline-lg text-frost-ink">
+          <h1 className="font-display text-headline-lg text-frost-ink text-display-3d">
             {workspace.group.name}
           </h1>
         </div>

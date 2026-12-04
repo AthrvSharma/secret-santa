@@ -47,6 +47,21 @@ function EnvelopeAssembly({
     return s;
   }, []);
 
+  const starShape = useMemo(() => {
+    const s = new THREE.Shape();
+    const spikes = 8;
+    for (let i = 0; i < spikes * 2; i++) {
+      const r = i % 2 === 0 ? 0.135 : 0.055;
+      const a = (i / (spikes * 2)) * Math.PI * 2 - Math.PI / 2;
+      const x = Math.cos(a) * r;
+      const y = Math.sin(a) * r;
+      if (i === 0) s.moveTo(x, y);
+      else s.lineTo(x, y);
+    }
+    s.closePath();
+    return s;
+  }, []);
+
   useEffect(() => {
     document.body.style.cursor = hovered ? "pointer" : "auto";
     return () => {
@@ -139,9 +154,11 @@ function EnvelopeAssembly({
           {/* Subtle Gold Foil Rim */}
           <RoundedBox args={[2.45, 1.59, 0.05]} radius={0.045} smoothness={4}>
             <meshStandardMaterial
-              color="#D49B27"
-              metalness={0.86}
-              roughness={0.24}
+              color="#ECC35D"
+              emissive="#8F6314"
+              emissiveIntensity={0.2}
+              metalness={0.58}
+              roughness={0.22}
             />
           </RoundedBox>
 
@@ -196,8 +213,31 @@ function EnvelopeAssembly({
               <mesh position={[0, 0, 0.035]}>
                 <torusGeometry args={[0.19, 0.018, 16, 40]} />
                 <meshStandardMaterial
-                  color="#F6D782"
-                  metalness={0.92}
+                  color="#F9E08D"
+                  emissive="#B8831A"
+                  emissiveIntensity={0.24}
+                  metalness={0.56}
+                  roughness={0.2}
+                />
+              </mesh>
+              <mesh position={[0, 0, 0.025]} castShadow>
+                <extrudeGeometry
+                  args={[
+                    starShape,
+                    {
+                      depth: 0.022,
+                      bevelEnabled: true,
+                      bevelSize: 0.006,
+                      bevelThickness: 0.008,
+                      bevelSegments: 2,
+                    },
+                  ]}
+                />
+                <meshStandardMaterial
+                  color="#FCE69E"
+                  emissive="#C0891E"
+                  emissiveIntensity={0.28}
+                  metalness={0.55}
                   roughness={0.18}
                 />
               </mesh>
@@ -271,6 +311,14 @@ export function RevealEnvelope3D({
               color="#FFF4DD"
               position={[-4, 5, 4]}
               scale={[8, 5, 1]}
+              target={[0, 0, 0]}
+            />
+            <Lightformer
+              form="rect"
+              intensity={2.1}
+              color="#FFF6E2"
+              position={[0, 1.5, 6]}
+              scale={[10, 6, 1]}
               target={[0, 0, 0]}
             />
             <Lightformer

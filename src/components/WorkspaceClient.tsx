@@ -518,7 +518,7 @@ export function WorkspaceClient({
               className="inline-flex items-center gap-2 focus-visible:outline-2 focus-visible:outline-cranberry rounded-full"
             >
               <span className="w-2.5 h-2.5 rounded-full bg-cranberry" />
-              <span className="font-display text-[1.25rem] font-semibold text-frost-ink tracking-tight">
+              <span className="font-display text-[1.32rem] font-bold text-frost-ink tracking-tight">
                 Secret Santa
               </span>
             </Link>
@@ -656,7 +656,7 @@ export function WorkspaceClient({
 
         {!workspace ? (
           <section className="mx-auto mt-10 w-full max-w-xl surface-elevated rounded-[26px] p-10 text-center flex flex-col items-center gap-5">
-            <h1 className="font-display text-display-lg text-frost-ink">
+            <h1 className="font-display text-display-lg text-frost-ink text-display-3d">
               Welcome, {user.name.split(" ")[0]}.
             </h1>
             <p className="font-body text-body-md text-frost-secondary">

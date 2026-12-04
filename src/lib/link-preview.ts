@@ -25,7 +25,7 @@ const PRIVATE_HOST_PATTERNS = [
   /\.internal$/i,
 ];
 
-const MAX_HTML_BYTES = 256 * 1024; // Cap HTML read to protect serverless RAM
+const MAX_HTML_BYTES = 768 * 1024; // Cap HTML read to protect serverless RAM while catching large SSR store heads/JSON-LD
 const MAX_REDIRECT_HOPS = 3;
 
 function isPrivateIpv4(ip: string): boolean {
@@ -93,6 +93,14 @@ function decodeHtmlEntities(input: string): string {
     .replace(/&#39;|&apos;/g, "'")
     .replace(/&lt;/g, "<")
     .replace(/&gt;/g, ">")
+    .replace(/&#x([0-9a-f]+);/gi, (_, hex) => {
+      const code = Number.parseInt(hex, 16);
+      return Number.isFinite(code) && code > 0 ? String.fromCodePoint(code) : "";
+    })
+    .replace(/&#(\d+);/g, (_, dec) => {
+      const code = Number.parseInt(dec, 10);
+      return Number.isFinite(code) && code > 0 ? String.fromCodePoint(code) : "";
+    })
     .trim();
 }
 
@@ -146,13 +154,91 @@ function resolveHttpImage(rawImage: string | null, base: URL): string | null {
   if (!rawImage) return null;
   try {
     const imgUrl = new URL(rawImage.trim(), base);
-    if (imgUrl.protocol === "http:" || imgUrl.protocol === "https:") {
-      return imgUrl.toString();
+    if (imgUrl.protocol !== "http:" && imgUrl.protocol !== "https:") {
+      return null;
     }
+    // Avoid mixed-content image blocking on HTTPS deployments for same-site assets
+    const baseRoot = base.hostname.replace(/^www\./i, "");
+    if (
+      imgUrl.protocol === "http:" &&
+      base.protocol === "https:" &&
+      (imgUrl.hostname === base.hostname ||
+        imgUrl.hostname === baseRoot ||
+        imgUrl.hostname.endsWith(`.${baseRoot}`) ||
+        imgUrl.hostname.endsWith("cdn.shopify.com"))
+    ) {
+      imgUrl.protocol = "https:";
+    }
+    return imgUrl.toString();
   } catch {
     return null;
   }
-  return null;
+}
+
+const GENERIC_TITLE_PHRASES = [
+  "buy products online",
+  "online shopping site",
+  "online shopping india",
+  "robot check",
+  "sorry! something went wrong",
+  "just a moment",
+  "attention required",
+  "access denied",
+  "human verification",
+  "security check",
+  "pardon our interruption",
+  "verify you are human",
+  "403 forbidden",
+  "page not found",
+  "are you a robot",
+];
+
+/**
+ * Rejects generic storefront homepage titles and anti-bot challenge pages
+ * so callers can fall back cleanly to the human-readable URL slug title.
+ */
+export function isGenericOrBlockedTitle(
+  rawTitle: string | null | undefined,
+  domain: string
+): boolean {
+  if (!rawTitle) return true;
+  const cleaned = decodeHtmlEntities(rawTitle).replace(/\s+/g, " ").trim();
+  if (cleaned.length < 3) return true;
+  const lower = cleaned.toLowerCase();
+  const rootName = domain.replace(/^www\./i, "").split(".")[0]?.toLowerCase() ?? "";
+  if (lower === domain.toLowerCase() || (rootName && lower === rootName)) {
+    return true;
+  }
+  return GENERIC_TITLE_PHRASES.some((phrase) => lower.includes(phrase));
+}
+
+function extractFallbackStoreImage(html: string): string | null {
+  const inlineProductImage =
+    html.match(/<meta[^>]+itemprop=["']image["'][^>]+content=["']([^"']+)["']/i)?.[1] ??
+    html.match(/<meta[^>]+content=["']([^"']+)["'][^>]+itemprop=["']image["']/i)?.[1] ??
+    html.match(/<link[^>]+rel=["']image_src["'][^>]+href=["']([^"']+)["']/i)?.[1] ??
+    html.match(/"hiRes"\s*:\s*"(https?:[^"]+)"/i)?.[1] ??
+    html.match(/"large"\s*:\s*"(https?:[^"]+)"/i)?.[1] ??
+    html.match(/(https:\/\/rukminim\d+\.flixcart\.com\/image\/[^"'\s<>]+\.(?:jpe?g|png|webp))/i)?.[1];
+  if (inlineProductImage) return decodeHtmlEntities(inlineProductImage);
+
+  // Extract highest-signal touch icon / site icon when retailer shell hides product photo
+  const iconTags = html.matchAll(/<link\b[^>]*>/gi);
+  let fallbackIcon: string | null = null;
+  for (const m of iconTags) {
+    const tag = m[0];
+    const rel = tag.match(/\brel\s*=\s*["']([^"']+)["']/i)?.[1]?.toLowerCase() ?? "";
+    if (!rel.includes("icon")) continue;
+    const href = tag.match(/\bhref\s*=\s*["']([^"']+)["']/i)?.[1]?.trim();
+    if (!href) continue;
+    if (rel.includes("apple-touch-icon")) {
+      return decodeHtmlEntities(href);
+    }
+    if (!fallbackIcon || (!href.endsWith(".svg") && fallbackIcon.endsWith(".svg"))) {
+      fallbackIcon = decodeHtmlEntities(href);
+    }
+  }
+  return fallbackIcon;
 }
 function extractMeta(html: string, key: string): string | null {
   const escaped = key.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -271,7 +357,7 @@ export async function fetchLinkPreview(rawUrl: string): Promise<LinkPreviewResul
 
     for (let hop = 0; hop <= MAX_REDIRECT_HOPS; hop++) {
       const controller = new AbortController();
-      const timeout = setTimeout(() => controller.abort(), 3500);
+      const timeout = setTimeout(() => controller.abort(), 5000);
       try {
         res = await fetch(currentUrl.toString(), {
           signal: controller.signal,
@@ -341,13 +427,18 @@ export async function fetchLinkPreview(rawUrl: string): Promise<LinkPreviewResul
 
     const html = await readBoundedText(res, MAX_HTML_BYTES);
     const ld = extractJsonLdProduct(html);
-    const ogTitle =
+    const candidateTitle =
       ld.title ||
       extractMeta(html, "og:title") ||
       extractMeta(html, "twitter:title") ||
       extractMeta(html, "title") ||
       html.match(/<title[^>]*>([^<]+)<\/title>/i)?.[1]?.trim() ||
-      fallbackTitle;
+      null;
+
+    const cleanTitle =
+      candidateTitle && !isGenericOrBlockedTitle(candidateTitle, domain)
+        ? decodeHtmlEntities(candidateTitle).slice(0, 160)
+        : fallbackTitle;
 
     const rawImage =
       extractMeta(html, "og:image:secure_url") ||
@@ -355,14 +446,15 @@ export async function fetchLinkPreview(rawUrl: string): Promise<LinkPreviewResul
       extractMeta(html, "og:image") ||
       extractMeta(html, "twitter:image:src") ||
       extractMeta(html, "twitter:image") ||
-      ld.image;
+      ld.image ||
+      extractFallbackStoreImage(html);
     const resolvedImage = resolveHttpImage(rawImage, currentUrl);
 
     return {
       valid: true,
       normalizedUrl,
       domain,
-      title: ogTitle ? decodeHtmlEntities(ogTitle).slice(0, 160) : fallbackTitle,
+      title: cleanTitle ?? fallbackTitle,
       image: resolvedImage,
     };
   } catch {

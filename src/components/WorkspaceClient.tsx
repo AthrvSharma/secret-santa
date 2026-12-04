@@ -10,7 +10,6 @@ import {
   Copy,
   LogOut,
   Plus,
-  UserPlus,
 } from "lucide-react";
 import {
   BioPreferences,
@@ -65,7 +64,6 @@ export function WorkspaceClient({
 
   // Modals & Palette
   const [showCreateGroup, setShowCreateGroup] = useState(false);
-  const [showJoinGroup, setShowJoinGroup] = useState(false);
   const [showResetDraw, setShowResetDraw] = useState(false);
   const [showPalette, setShowPalette] = useState(false);
 
@@ -74,9 +72,6 @@ export function WorkspaceClient({
   const [newBudget, setNewBudget] = useState("$35");
   const [newDate, setNewDate] = useState("2026-12-24");
   const [newDesc, setNewDesc] = useState("");
-
-  // Join Group field
-  const [joinCode, setJoinCode] = useState("");
 
   const notify = useCallback((type: "ok" | "err", text: string) => {
     setToast({ type, text });
@@ -144,7 +139,7 @@ export function WorkspaceClient({
     const url = `${window.location.origin}/join/${workspace.group.inviteCode}`;
     await navigator.clipboard.writeText(url);
     setCopiedInvite(true);
-    notify("ok", `Copied /join/${workspace.group.inviteCode}`);
+    notify("ok", "Private invite link copied to clipboard");
     setTimeout(() => setCopiedInvite(false), 1800);
   }, [notify, workspace]);
 
@@ -177,33 +172,7 @@ export function WorkspaceClient({
         setActiveTab("circle");
         router.replace(`/?group=${encodeURIComponent(data.groupId)}&tab=circle`);
         await refreshWorkspace(data.groupId);
-        notify("ok", `Created circle! Invite: /join/${data.inviteCode}`);
-      }
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function handleJoinGroup(e: React.FormEvent) {
-    e.preventDefault();
-    setBusy(true);
-    try {
-      const res = await fetch("/api/groups/join", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ inviteCode: joinCode }),
-      });
-      const data = (await res.json()) as { error?: string; groupId?: string };
-      if (!res.ok) {
-        notify("err", data.error || "Could not join circle.");
-      } else if (data.groupId) {
-        setShowJoinGroup(false);
-        setJoinCode("");
-        setActiveGroupId(data.groupId);
-        setActiveTab("wishlist");
-        router.replace(`/?group=${encodeURIComponent(data.groupId)}&tab=wishlist`);
-        await refreshWorkspace(data.groupId);
-        notify("ok", "Joined Secret Santa circle!");
+        notify("ok", `Created circle! Invite link ready to copy.`);
       }
     } finally {
       setBusy(false);
@@ -503,18 +472,12 @@ export function WorkspaceClient({
         label: "Create New Secret Santa Circle",
         onRun: () => setShowCreateGroup(true),
       },
-      {
-        id: "action-join",
-        group: "Circle",
-        label: "Join Circle with Invite Code",
-        onRun: () => setShowJoinGroup(true),
-      },
     ];
     if (workspace) {
       list.push({
         id: "action-copy",
         group: "Invite",
-        label: `Copy /join/${workspace.group.inviteCode}`,
+        label: "Copy Circle Invite Link",
         onRun: () => void handleCopyInvite(),
       });
     }
@@ -621,10 +584,8 @@ export function WorkspaceClient({
                 ) : (
                   <Copy className="w-3.5 h-3.5 text-frost-muted" aria-hidden="true" />
                 )}
-                <span className="font-mono text-mono-md">
-                  {copiedInvite
-                    ? "Copied"
-                    : `/join/${workspace.group.inviteCode}`}
+                <span className="font-label text-label-sm">
+                  {copiedInvite ? "Link Copied" : "Copy Invite"}
                 </span>
               </button>
             ) : null}
@@ -647,15 +608,6 @@ export function WorkspaceClient({
               className="w-8 h-8 rounded-full bg-white/90 border border-light-outline-variant flex items-center justify-center text-frost-ink hover:bg-white cursor-pointer"
             >
               <Plus className="w-4 h-4" aria-hidden="true" />
-            </button>
-            <button
-              type="button"
-              onClick={() => setShowJoinGroup(true)}
-              title="Join circle with code"
-              aria-label="Join circle with code"
-              className="w-8 h-8 rounded-full bg-white/90 border border-light-outline-variant flex items-center justify-center text-frost-ink hover:bg-white cursor-pointer"
-            >
-              <UserPlus className="w-4 h-4" aria-hidden="true" />
             </button>
 
             <div
@@ -708,9 +660,8 @@ export function WorkspaceClient({
               Welcome, {user.name.split(" ")[0]}.
             </h1>
             <p className="font-body text-body-md text-frost-secondary">
-              Create your own Secret Santa circle or join an existing one with
-              an invite code like{" "}
-              <strong className="font-mono text-frost-ink">WINTER26</strong>.
+              Create your own Secret Santa circle and share the invite link with
+              your friends or team to begin.
             </p>
             <div className="flex flex-wrap justify-center gap-3">
               <button
@@ -718,21 +669,14 @@ export function WorkspaceClient({
                 onClick={() => setShowCreateGroup(true)}
                 className="btn-wax px-6 py-3 rounded-full font-label text-label-md cursor-pointer"
               >
-                Create a Group
-              </button>
-              <button
-                type="button"
-                onClick={() => setShowJoinGroup(true)}
-                className="px-6 py-3 rounded-full bg-white border border-light-outline-variant text-frost-ink font-label text-label-md hover:bg-light-surface-container-low cursor-pointer"
-              >
-                Join /join/CODE
+                Create a Circle
               </button>
             </div>
           </section>
         ) : (
           <main className="flex-1">
             {activeTab === "circle" ? (
-              <div key="circle" className="app-panel-in">
+              <div key={`circle-${workspace.group.id}`} className="app-panel-in">
                 <CircleDashboardView
                   user={user}
                   workspace={workspace}
@@ -747,7 +691,7 @@ export function WorkspaceClient({
             ) : null}
 
             {activeTab === "wishlist" ? (
-              <div key="wishlist" className="app-panel-in">
+              <div key={`wishlist-${workspace.group.id}`} className="app-panel-in">
                 <WishlistBuilderView
                   user={user}
                   workspace={workspace}
@@ -764,7 +708,7 @@ export function WorkspaceClient({
             ) : null}
 
             {activeTab === "reveal" ? (
-              <div key="reveal" className="app-panel-in">
+              <div key={`reveal-${workspace.group.id}`} className="app-panel-in">
                 <MatchRevealView
                   workspace={workspace}
                   isHost={isHost}
@@ -801,7 +745,7 @@ export function WorkspaceClient({
         open={showCreateGroup}
         onClose={() => setShowCreateGroup(false)}
         title="Create Secret Santa Circle"
-        subtitle="Generates a shareable /join/CODE link and unlocks host controls."
+        subtitle="Sets up a new private exchange and generates a shareable invite link."
       >
         <form onSubmit={handleCreateGroup} className="space-y-4">
           <label className="block">
@@ -870,47 +814,6 @@ export function WorkspaceClient({
               className="btn-wax px-5 py-2 rounded-full font-label text-label-md cursor-pointer"
             >
               Create Circle
-            </button>
-          </div>
-        </form>
-      </GlassModal>
-
-      {/* MODAL: Join Circle */}
-      <GlassModal
-        open={showJoinGroup}
-        onClose={() => setShowJoinGroup(false)}
-        title="Join a Secret Santa Circle"
-        subtitle="Enter the invite code shared by your organizer (e.g. WINTER26)."
-      >
-        <form onSubmit={handleJoinGroup} className="space-y-4">
-          <label className="block">
-            <span className="mb-1.5 block font-label text-label-md text-frost-ink">
-              Invite Code
-            </span>
-            <input
-              type="text"
-              required
-              value={joinCode}
-              onChange={(e) => setJoinCode(e.target.value.toUpperCase())}
-              placeholder="WINTER26"
-              className="w-full rounded-xl bg-light-surface-container-low border border-light-outline-variant px-4 py-2.5 font-mono text-mono-md text-frost-ink uppercase outline-none focus-visible:ring-2 focus-visible:ring-cranberry"
-              autoFocus
-            />
-          </label>
-          <div className="flex justify-end gap-2 pt-2">
-            <button
-              type="button"
-              onClick={() => setShowJoinGroup(false)}
-              className="px-4 py-2 rounded-full bg-light-surface-container text-frost-ink font-label text-label-md cursor-pointer"
-            >
-              Cancel
-            </button>
-            <button
-              type="submit"
-              disabled={busy}
-              className="px-5 py-2 rounded-full bg-pine text-white font-label text-label-md hover:brightness-110 cursor-pointer"
-            >
-              Join Circle
             </button>
           </div>
         </form>

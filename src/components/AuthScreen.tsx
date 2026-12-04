@@ -3,32 +3,22 @@
 import React, { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { ArrowLeft, ArrowRight, Eye, EyeOff, Lock, ShieldCheck } from "lucide-react";
+import { ArrowLeft, ArrowRight, Eye, EyeOff, Lock, ShieldCheck, Users } from "lucide-react";
 import { SnowCanvas } from "./SnowCanvas";
 
 interface AuthScreenProps {
   initialInviteCode?: string;
 }
 
-const DEMO_ACCOUNTS = [
-  { name: "Alice Mercer", role: "Host", email: "alice@atelier.test", color: "#9E1621" },
-  { name: "Marcus Vance", role: "Member", email: "marcus@atelier.test", color: "#163B2C" },
-  { name: "Elena Rostova", role: "Member", email: "elena@atelier.test", color: "#825600" },
-  { name: "Liam Chen", role: "Member", email: "liam@atelier.test", color: "#255943" },
-];
-
-type AuthTab = "signin" | "register" | "join";
+type AuthTab = "signin" | "register";
 
 export function AuthScreen({ initialInviteCode = "" }: AuthScreenProps) {
   const router = useRouter();
-  const [tab, setTab] = useState<AuthTab>(initialInviteCode ? "join" : "signin");
+  const [tab, setTab] = useState<AuthTab>(initialInviteCode ? "register" : "signin");
   const [name, setName] = useState("");
-  const [email, setEmail] = useState("");
+  const [identifier, setIdentifier] = useState("");
   const [password, setPassword] = useState("");
   const [showPw, setShowPw] = useState(false);
-  const [inviteCode, setInviteCode] = useState(
-    initialInviteCode ? initialInviteCode.toUpperCase() : "WINTER26"
-  );
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
 
@@ -42,12 +32,12 @@ export function AuthScreen({ initialInviteCode = "" }: AuthScreenProps) {
         tab === "signin" ? "/api/auth/login" : "/api/auth/register";
       const payload =
         tab === "signin"
-          ? { email, password }
+          ? { identifier, password }
           : {
               name,
-              email,
+              email: identifier,
               password,
-              inviteCode: tab === "join" ? inviteCode : undefined,
+              inviteCode: initialInviteCode || undefined,
             };
 
       const res = await fetch(endpoint, {
@@ -79,37 +69,9 @@ export function AuthScreen({ initialInviteCode = "" }: AuthScreenProps) {
     }
   }
 
-  async function handleDemoLogin(demoEmail: string) {
-    setError(null);
-    setLoading(true);
-    try {
-      const res = await fetch("/api/auth/login", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ email: demoEmail, password: "winter2026" }),
-      });
-      if (!res.ok) {
-        const data = (await res.json()) as { error?: string };
-        setError(data.error || "Demo login failed.");
-        setLoading(false);
-        return;
-      }
-      router.push("/");
-      router.refresh();
-    } catch {
-      setError("Network error. Please try again.");
-      setLoading(false);
-    }
-  }
-
   const submitLabel =
-    tab === "signin"
-      ? "Sign In to Your Circle"
-      : tab === "register"
-      ? "Create Private Account"
-      : "Join Circle via Invite";
-
-  const activeIdx = tab === "signin" ? 0 : tab === "register" ? 1 : 2;
+    tab === "signin" ? "Sign In to Your Circle" : "Create Private Account";
+  const activeIdx = tab === "signin" ? 0 : 1;
 
   return (
     <div className="relative z-20 min-h-screen flex flex-col justify-between px-4 sm:px-6 py-6 sm:py-8">
@@ -166,16 +128,14 @@ export function AuthScreen({ initialInviteCode = "" }: AuthScreenProps) {
               </div>
             </div>
             <div className="pt-3.5 flex items-start gap-3">
-              <span className="font-mono text-[11px] px-1.5 py-0.5 rounded bg-white/10 text-gold-soft mt-0.5">
-                /join
-              </span>
+              <Users className="w-4 h-4 text-gold-warm shrink-0 mt-0.5" aria-hidden="true" />
               <div>
                 <p className="font-label text-label-md text-white">
-                  Instant Circle Invite Links
+                  Direct Circle Invites
                 </p>
                 <p className="font-body text-body-sm text-white/65 mt-0.5">
-                  Enter <strong className="font-mono text-white">WINTER26</strong> or
-                  your host&apos;s code to join your group in seconds.
+                  Create your own exchange in seconds or open the private invite
+                  link shared by your organizer.
                 </p>
               </div>
             </div>
@@ -183,23 +143,22 @@ export function AuthScreen({ initialInviteCode = "" }: AuthScreenProps) {
         </section>
 
         {/* Right 7 Cols: Elevated Porcelain Form Sheet */}
-        <section className="lg:col-span-7 surface-elevated rounded-[26px] p-7 sm:p-9 flex flex-col gap-6">
+        <section className="lg:col-span-7 surface-elevated rounded-[26px] p-7 sm:p-9 flex flex-col justify-center gap-6">
           {/* Sliding-Pill Segmented Control */}
           <div
-            className="relative grid grid-cols-3 p-1 rounded-full bg-light-surface-container border border-light-outline-variant/80"
+            className="relative grid grid-cols-2 p-1 rounded-full bg-light-surface-container border border-light-outline-variant/80"
             role="tablist"
             aria-label="Authentication mode"
           >
             <div
               aria-hidden="true"
-              className="absolute top-1 bottom-1 left-1 w-[calc((100%-8px)/3)] rounded-full bg-white shadow-xs transition-transform duration-200 ease-[var(--ease-settle)]"
+              className="absolute top-1 bottom-1 left-1 w-[calc((100%-8px)/2)] rounded-full bg-white shadow-xs transition-transform duration-200 ease-[var(--ease-settle)]"
               style={{ transform: `translateX(${activeIdx * 100}%)` }}
             />
             {(
               [
                 { id: "signin", label: "Sign In" },
                 { id: "register", label: "Create Account" },
-                { id: "join", label: "Join /CODE" },
               ] as const
             ).map((item) => (
               <button
@@ -222,8 +181,14 @@ export function AuthScreen({ initialInviteCode = "" }: AuthScreenProps) {
             ))}
           </div>
 
+          {initialInviteCode ? (
+            <div className="rounded-xl bg-pine/10 border border-pine/20 px-4 py-2.5 text-body-sm text-pine font-medium">
+              Sign in or create an account below to accept your circle invitation.
+            </div>
+          ) : null}
+
           <form onSubmit={handleSubmit} className="flex flex-col gap-4 app-panel-in" key={tab}>
-            {tab !== "signin" ? (
+            {tab === "register" ? (
               <label className="flex flex-col gap-1.5">
                 <span className="font-label text-label-md text-frost-ink">
                   Full Name
@@ -240,50 +205,37 @@ export function AuthScreen({ initialInviteCode = "" }: AuthScreenProps) {
               </label>
             ) : null}
 
-            {tab === "join" ? (
-              <label className="flex flex-col gap-1.5">
-                <span className="font-label text-label-md text-frost-ink">
-                  Circle Invite Code
-                </span>
-                <div className="flex items-center gap-2">
-                  <span className="px-3.5 py-2.5 rounded-xl bg-light-surface-container border border-light-outline-variant font-mono text-mono-md text-frost-muted">
-                    /join/
-                  </span>
-                  <input
-                    type="text"
-                    required
-                    value={inviteCode}
-                    onChange={(e) =>
-                      setInviteCode(e.target.value.toUpperCase())
-                    }
-                    placeholder="WINTER26"
-                    className="flex-1 rounded-xl bg-light-surface-container-low border border-light-outline-variant px-4 py-2.5 font-mono text-mono-md text-frost-ink uppercase focus-visible:ring-2 focus-visible:ring-cranberry outline-none"
-                  />
-                </div>
-              </label>
-            ) : null}
-
             <label className="flex flex-col gap-1.5">
               <span className="font-label text-label-md text-frost-ink">
-                Email Address
+                {tab === "signin" ? "Email or User ID" : "Email Address"}
               </span>
               <input
-                type="email"
+                type={tab === "signin" ? "text" : "email"}
+                autoComplete={tab === "signin" ? "username" : "email"}
                 required
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                placeholder="you@example.com"
+                value={identifier}
+                onChange={(e) => setIdentifier(e.target.value)}
+                placeholder={
+                  tab === "signin" ? "you@example.com or admin" : "you@example.com"
+                }
                 className="w-full rounded-xl bg-light-surface-container-low border border-light-outline-variant px-4 py-2.5 text-body-md text-frost-ink focus-visible:ring-2 focus-visible:ring-cranberry outline-none"
               />
             </label>
 
-            <label className="flex flex-col gap-1.5">
-              <span className="font-label text-label-md text-frost-ink">
+            <div className="flex flex-col gap-1.5">
+              <label
+                htmlFor="auth-password"
+                className="font-label text-label-md text-frost-ink"
+              >
                 Password
-              </span>
+              </label>
               <div className="relative flex items-center">
                 <input
+                  id="auth-password"
                   type={showPw ? "text" : "password"}
+                  autoComplete={
+                    tab === "signin" ? "current-password" : "new-password"
+                  }
                   required
                   minLength={6}
                   value={password}
@@ -304,7 +256,7 @@ export function AuthScreen({ initialInviteCode = "" }: AuthScreenProps) {
                   )}
                 </button>
               </div>
-            </label>
+            </div>
 
             {error ? (
               <div
@@ -325,44 +277,6 @@ export function AuthScreen({ initialInviteCode = "" }: AuthScreenProps) {
               <ArrowRight className="w-4 h-4" aria-hidden="true" />
             </button>
           </form>
-
-          {/* Instant Demo Circle Switcher */}
-          <div className="pt-5 border-t border-light-outline-variant/70 flex flex-col gap-3">
-            <div className="flex items-center justify-between gap-2 text-body-sm text-frost-muted">
-              <span>
-                Instant Demo Circle:{" "}
-                <strong className="font-mono text-frost-ink">WINTER26</strong>
-              </span>
-              <span className="font-mono text-[11px]">pw: winter2026</span>
-            </div>
-
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-              {DEMO_ACCOUNTS.map((acc) => (
-                <button
-                  key={acc.email}
-                  type="button"
-                  disabled={loading}
-                  onClick={() => handleDemoLogin(acc.email)}
-                  className="rounded-xl bg-light-surface-container-low border border-light-outline-variant/85 px-3 py-2 flex items-center gap-2 hover:bg-white hover:border-frost-ink/25 transition-colors text-left cursor-pointer"
-                >
-                  <span
-                    className="w-6 h-6 rounded-full text-[11px] font-bold text-white flex items-center justify-center shrink-0"
-                    style={{ backgroundColor: acc.color }}
-                  >
-                    {acc.name[0]}
-                  </span>
-                  <div className="min-w-0">
-                    <span className="block font-label text-label-sm text-frost-ink truncate">
-                      {acc.name.split(" ")[0]}
-                    </span>
-                    <span className="block text-[10px] text-frost-muted leading-none">
-                      {acc.role}
-                    </span>
-                  </div>
-                </button>
-              ))}
-            </div>
-          </div>
         </section>
       </main>
 

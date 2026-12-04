@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ExternalLink, Gift, Sparkles } from "lucide-react";
 import {
   BioPreferences,
@@ -49,11 +49,18 @@ export function WishlistBuilderView({
     domain: string | null;
   } | null>(null);
   const [checkingOg, setCheckingOg] = useState(false);
+  const [previewError, setPreviewError] = useState<string | null>(null);
+  const [previewImgFailed, setPreviewImgFailed] = useState(false);
+  const [brokenImgIds, setBrokenImgIds] = useState<Record<string, boolean>>({});
+  const lastFetchedUrlRef = useRef<string>("");
 
   const [prefs, setPrefs] = useState<BioPreferences>(workspace.myPreferences);
-  const [allowElfChat, setAllowElfChat] = useState(true);
   const [savingHints, setSavingHints] = useState(false);
   const [elfReply, setElfReply] = useState("");
+
+  useEffect(() => {
+    setPrefs(workspace.myPreferences);
+  }, [workspace.myPreferences]);
 
   const firstName = user.name.split(" ")[0];
   const budgetNumeric = useMemo(
@@ -87,35 +94,68 @@ export function WishlistBuilderView({
     }
   }, [urlInput]);
 
-  async function inspectUrlOnBlur() {
-    const val = urlInput.trim();
-    if (!val || !liveDomain) return;
-    setCheckingOg(true);
-    try {
-      const res = await fetch("/api/link-preview", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ url: val }),
-      });
-      if (res.ok) {
+  const inspectUrl = useCallback(
+    async (force = false) => {
+      const val = urlInput.trim();
+      if (!val) {
+        setOgPreview(null);
+        setPreviewError(null);
+        lastFetchedUrlRef.current = "";
+        return;
+      }
+      if (!liveDomain) {
+        if (force) setPreviewError("Enter a valid https:// store URL.");
+        return;
+      }
+      if (!force && lastFetchedUrlRef.current === val) return;
+
+      lastFetchedUrlRef.current = val;
+      setCheckingOg(true);
+      setPreviewError(null);
+      setPreviewImgFailed(false);
+      try {
+        const res = await fetch("/api/link-preview", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ url: val }),
+        });
         const data = (await res.json()) as {
+          error?: string;
           title?: string | null;
           image?: string | null;
           domain?: string | null;
         };
-        setOgPreview({
-          title: data.title ?? null,
-          image: data.image ?? null,
-          domain: data.domain ?? liveDomain,
-        });
-        if (!titleInput && data.title) {
-          setTitleInput(data.title);
+        if (res.ok) {
+          setOgPreview({
+            title: data.title ?? null,
+            image: data.image ?? null,
+            domain: data.domain ?? liveDomain,
+          });
+          if (data.title && !titleInput.trim()) {
+            setTitleInput(data.title);
+          }
+        } else {
+          setOgPreview(null);
+          setPreviewError(data.error || "Unable to preview that URL.");
         }
+      } catch {
+        setPreviewError("Unable to reach preview service.");
+      } finally {
+        setCheckingOg(false);
       }
-    } finally {
-      setCheckingOg(false);
-    }
-  }
+    },
+    [liveDomain, titleInput, urlInput]
+  );
+
+  // Automatic debounced live URL preview when pasting/typing a store link
+  useEffect(() => {
+    const val = urlInput.trim();
+    if (!val || !liveDomain || !val.includes(".")) return;
+    const timer = setTimeout(() => {
+      void inspectUrl(false);
+    }, 550);
+    return () => clearTimeout(timer);
+  }, [inspectUrl, liveDomain, urlInput]);
 
   async function handleSubmitWish(e: React.FormEvent) {
     e.preventDefault();
@@ -130,6 +170,9 @@ export function WishlistBuilderView({
     setPriceInput("");
     setTitleInput("");
     setOgPreview(null);
+    setPreviewError(null);
+    setPreviewImgFailed(false);
+    lastFetchedUrlRef.current = "";
   }
 
   async function handleHintsSubmit(e: React.FormEvent) {
@@ -187,7 +230,7 @@ export function WishlistBuilderView({
                   type="url"
                   value={urlInput}
                   onChange={(e) => setUrlInput(e.target.value)}
-                  onBlur={inspectUrlOnBlur}
+                  onBlur={() => void inspectUrl(false)}
                   placeholder="https://kinto-usa.com/products/travel-tumbler"
                   className="w-full rounded-xl bg-light-surface-container-low border border-light-outline-variant px-3.5 py-2.5 text-body-md text-frost-ink placeholder:text-frost-muted/70 focus-visible:ring-2 focus-visible:ring-cranberry outline-none"
                 />
@@ -251,12 +294,13 @@ export function WishlistBuilderView({
 
               <div className="flex items-center justify-between gap-4">
                 <div className="flex items-center gap-3 min-w-0">
-                  {ogPreview?.image ? (
+                  {ogPreview?.image && !previewImgFailed ? (
                     // eslint-disable-next-line @next/next/no-img-element
                     <img
                       src={ogPreview.image}
                       alt="Product preview"
-                      className="w-11 h-11 rounded-lg object-cover border border-light-outline-variant shrink-0"
+                      onError={() => setPreviewImgFailed(true)}
+                      className="w-11 h-11 rounded-lg object-cover border border-light-outline-variant shrink-0 bg-white"
                     />
                   ) : (
                     <div className="w-11 h-11 rounded-lg bg-white border border-light-outline-variant flex items-center justify-center shrink-0">
@@ -265,26 +309,45 @@ export function WishlistBuilderView({
                   )}
                   <div className="min-w-0">
                     <p className="font-label text-label-md text-frost-ink truncate">
-                      {ogPreview?.title ||
-                        (liveDomain
-                          ? `Preview from ${liveDomain}`
-                          : "Instant Store Link Preview")}
+                      {previewError
+                        ? "Preview unavailable"
+                        : ogPreview?.title ||
+                          (liveDomain
+                            ? `Preview from ${liveDomain}`
+                            : "Instant Store Link Preview")}
                     </p>
-                    <p className="font-body text-body-sm text-frost-muted truncate">
-                      {urlInput.trim() ||
+                    <p
+                      className={`font-body text-body-sm truncate ${
+                        previewError ? "text-cranberry" : "text-frost-muted"
+                      }`}
+                    >
+                      {previewError ||
+                        urlInput.trim() ||
                         "Paste any store link to preview the item photo and title automatically."}
                     </p>
                   </div>
                 </div>
-                <span
-                  className={`px-2.5 py-1 rounded-full font-mono text-[11px] whitespace-nowrap ${
-                    isOverCap
-                      ? "bg-cranberry/10 text-cranberry"
-                      : "bg-pine/10 text-pine"
-                  }`}
-                >
-                  {statusPillText}
-                </span>
+                <div className="flex items-center gap-2 shrink-0">
+                  {urlInput.trim() ? (
+                    <button
+                      type="button"
+                      disabled={checkingOg}
+                      onClick={() => void inspectUrl(true)}
+                      className="px-3 py-1 rounded-full bg-white border border-light-outline-variant font-label text-[11px] text-frost-ink hover:bg-light-surface-container cursor-pointer"
+                    >
+                      {checkingOg ? "Fetching…" : "Preview"}
+                    </button>
+                  ) : null}
+                  <span
+                    className={`px-2.5 py-1 rounded-full font-mono text-[11px] whitespace-nowrap ${
+                      isOverCap || previewError
+                        ? "bg-cranberry/10 text-cranberry"
+                        : "bg-pine/10 text-pine"
+                    }`}
+                  >
+                    {statusPillText}
+                  </span>
+                </div>
               </div>
             </div>
           </section>
@@ -312,11 +375,17 @@ export function WishlistBuilderView({
                     }`}
                   >
                     <div className="flex items-start gap-3.5">
-                      {item.previewImage ? (
+                      {item.previewImage && !brokenImgIds[item.id] ? (
                         // eslint-disable-next-line @next/next/no-img-element
                         <img
                           src={item.previewImage}
                           alt={item.title}
+                          onError={() =>
+                            setBrokenImgIds((prev) => ({
+                              ...prev,
+                              [item.id]: true,
+                            }))
+                          }
                           className="w-18 h-18 rounded-xl object-cover border border-light-outline-variant shrink-0 bg-white"
                         />
                       ) : (
@@ -390,9 +459,8 @@ export function WishlistBuilderView({
             </section>
           )}
 
-          {/* Anonymous Messages from Incoming Secret Elf */}
-          {workspace.incomingGift &&
-          workspace.incomingGift.elfMessages.length > 0 ? (
+          {/* Anonymous Messages from / to Incoming Secret Elf */}
+          {workspace.incomingGift ? (
             <section className="surface-elevated rounded-2xl p-6 border-pine/25 flex flex-col gap-4">
               <div className="flex items-center justify-between gap-2 border-b border-light-outline-variant/65 pb-3">
                 <div>
@@ -400,7 +468,7 @@ export function WishlistBuilderView({
                     Santa Identity Sealed
                   </span>
                   <h2 className="font-display text-headline-md text-frost-ink">
-                    Messages from Your Secret Elf
+                    Messages with Your Secret Elf
                   </h2>
                 </div>
                 <span className="px-3 py-1 rounded-full bg-pine/10 font-label text-label-sm text-pine capitalize">
@@ -409,24 +477,31 @@ export function WishlistBuilderView({
               </div>
 
               <div className="flex flex-col gap-2.5 max-h-56 overflow-y-auto">
-                {workspace.incomingGift.elfMessages.map((msg) => {
-                  const isMine = msg.senderRole === "giftee";
-                  return (
-                    <div
-                      key={msg.id}
-                      className={`max-w-[85%] rounded-xl px-4 py-2.5 text-body-sm ${
-                        isMine
-                          ? "self-end bg-pine text-white"
-                          : "self-start bg-light-surface-container border border-light-outline-variant text-frost-ink"
-                      }`}
-                    >
-                      <p className="font-label text-[11px] opacity-80 mb-0.5">
-                        {isMine ? "You" : "Your Secret Elf"}
-                      </p>
-                      <p>{msg.body}</p>
-                    </div>
-                  );
-                })}
+                {workspace.incomingGift.elfMessages.length === 0 ? (
+                  <p className="py-3 text-body-sm text-frost-muted text-center">
+                    No messages yet. Leave an anonymous note for your Secret
+                    Santa below if you want to share extra hints.
+                  </p>
+                ) : (
+                  workspace.incomingGift.elfMessages.map((msg) => {
+                    const isMine = msg.senderRole === "giftee";
+                    return (
+                      <div
+                        key={msg.id}
+                        className={`max-w-[85%] rounded-xl px-4 py-2.5 text-body-sm ${
+                          isMine
+                            ? "self-end bg-pine text-white"
+                            : "self-start bg-light-surface-container border border-light-outline-variant text-frost-ink"
+                        }`}
+                      >
+                        <p className="font-label text-[11px] opacity-80 mb-0.5">
+                          {isMine ? "You" : "Your Secret Elf"}
+                        </p>
+                        <p>{msg.body}</p>
+                      </div>
+                    );
+                  })
+                )}
               </div>
 
               <form
@@ -559,27 +634,6 @@ export function WishlistBuilderView({
                 className="rounded-xl bg-light-surface-container-low border border-light-outline-variant px-3 py-2 text-body-sm text-frost-ink focus-visible:ring-2 focus-visible:ring-cranberry outline-none"
               />
             </label>
-
-            <div className="flex items-center justify-between gap-3 py-2 border-t border-light-outline-variant/60">
-              <span className="font-label text-label-md text-frost-ink">
-                Allow Anonymous Elf Chat
-              </span>
-              <button
-                type="button"
-                role="switch"
-                aria-checked={allowElfChat}
-                onClick={() => setAllowElfChat((v) => !v)}
-                className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full p-0.5 transition-colors ${
-                  allowElfChat ? "bg-pine" : "bg-light-outline"
-                }`}
-              >
-                <span
-                  className={`pointer-events-none inline-block h-5 w-5 rounded-full bg-white shadow-xs transition-transform ${
-                    allowElfChat ? "translate-x-5" : "translate-x-0"
-                  }`}
-                />
-              </button>
-            </div>
 
             <button
               type="submit"

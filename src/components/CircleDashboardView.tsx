@@ -218,13 +218,28 @@ export function CircleDashboardView({
 
               <button
                 type="button"
-                onClick={() => {
+                disabled={readyCount === totalCount}
+                onClick={async () => {
+                  const pendingNames = workspace.members
+                    .filter((m) => m.wishlistCount === 0)
+                    .map((m) => m.name.split(" ")[0]);
+                  const link = `${window.location.origin}/join/${workspace.group.inviteCode}`;
+                  const note = `Friendly Secret Santa reminder for ${pendingNames.join(", ")}: please add your wishlist items before the draw (${link}).`;
+                  try {
+                    await navigator.clipboard.writeText(note);
+                  } catch {
+                    // clipboard fallback ignored
+                  }
                   setNudged(true);
-                  setTimeout(() => setNudged(false), 2200);
+                  setTimeout(() => setNudged(false), 2400);
                 }}
-                className="px-3.5 py-1.5 rounded-full bg-cranberry/10 text-cranberry font-label text-label-sm hover:bg-cranberry/15 transition-colors cursor-pointer"
+                className="px-3.5 py-1.5 rounded-full bg-cranberry/10 text-cranberry font-label text-label-sm hover:bg-cranberry/15 disabled:opacity-50 disabled:cursor-default transition-colors cursor-pointer"
               >
-                {nudged ? "✓ Reminders Sent" : "Nudge Pending"}
+                {readyCount === totalCount
+                  ? "All Ready"
+                  : nudged
+                  ? "✓ Reminder Copied"
+                  : "Remind Pending"}
               </button>
             </div>
           </header>

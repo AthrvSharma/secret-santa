@@ -435,6 +435,101 @@ async function seedDemoDataIfEmpty(runner: DbQueryRunner): Promise<void> {
   }
 }
 
+async function ensureAdminAccount(runner: DbQueryRunner): Promise<void> {
+  if (process.env.SANTA_SEED_DEMO === "false") return;
+
+  const existingAdmin = await runner.queryOne<{ id: string }>(
+    "SELECT id FROM users WHERE id = $1",
+    ["admin"]
+  );
+  const now = new Date().toISOString();
+
+  if (!existingAdmin) {
+    const adminHash = await bcrypt.hash("admin1", 10);
+    await runner.execute(
+      `INSERT INTO users (id, name, email, password_hash, avatar_color, bio_preferences, token_version, created_at)
+       VALUES ($1, $2, $3, $4, $5, $6, 1, $7)
+       ON CONFLICT (id) DO NOTHING`,
+      [
+        "admin",
+        "Admin Host",
+        "admin@atelier.test",
+        adminHash,
+        "#9E1621",
+        JSON.stringify({
+          ...EMPTY_PREFERENCES,
+          shirtSize: "Unisex M",
+          shoeSize: "US 9",
+          favoriteTreats: "Artisanal dark chocolate, espresso",
+          allergies: "None",
+          dislikes: "Plastic trinkets",
+          deliveryNote: "Front desk reception",
+        }),
+        now,
+      ]
+    );
+  }
+
+  // Ensure admin belongs to a seeded open/ready circle with full host privileges
+  const existingGroup = await runner.queryOne<{
+    id: string;
+    host_user_id: string;
+    draw_status: string;
+  }>(
+    "SELECT id, host_user_id, draw_status FROM groups WHERE id = $1",
+    ["demo-group-atelier"]
+  );
+
+  if (existingGroup) {
+    const adminMembership = await runner.queryOne<{ id: string }>(
+      "SELECT id FROM group_members WHERE group_id = $1 AND user_id = $2",
+      [existingGroup.id, "admin"]
+    );
+
+    if (!adminMembership) {
+      await runner.execute(
+        `INSERT INTO group_members (id, group_id, user_id, joined_at)
+         VALUES ($1, $2, $3, $4)
+         ON CONFLICT (group_id, user_id) DO NOTHING`,
+        [crypto.randomUUID(), existingGroup.id, "admin", now]
+      );
+      await runner.execute(
+        "UPDATE groups SET host_user_id = $1 WHERE id = $2",
+        ["admin", existingGroup.id]
+      );
+      // If a prior test draw ran before admin existed, reopen cleanly so admin has all host controls ready
+      if (existingGroup.draw_status === "drawn") {
+        await runner.execute("DELETE FROM assignments WHERE group_id = $1", [
+          existingGroup.id,
+        ]);
+        await runner.execute(
+          "UPDATE groups SET draw_status = 'open', drawn_at = NULL WHERE id = $1",
+          [existingGroup.id]
+        );
+      }
+      await runner.execute(
+        `INSERT INTO wishlist_items
+          (id, group_id, user_id, title, product_url, preview_title, preview_image, preview_domain, price_text, notes, priority, created_at)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)`,
+        [
+          crypto.randomUUID(),
+          existingGroup.id,
+          "admin",
+          "Kinto Travel Tumbler (500ml Coyote)",
+          "https://kinto-usa.com/products/travel-tumbler-500ml",
+          "Kinto Travel Tumbler (500ml Coyote)",
+          null,
+          "kinto-usa.com",
+          "$38",
+          "Insulated stainless steel",
+          "must",
+          now,
+        ]
+      );
+    }
+  }
+}
+
 function makePgRunner(client: Pool | PoolClient): DbQueryRunner {
   return {
     engine: "postgresql",
@@ -583,6 +678,7 @@ async function initPostgres(pool: Pool): Promise<void> {
       $$;
     `);
     await seedDemoDataIfEmpty(runner);
+    await ensureAdminAccount(runner);
     await client.query("COMMIT");
   } catch (err) {
     await client.query("ROLLBACK").catch(() => undefined);
@@ -613,6 +709,7 @@ async function initSqlite(conn: BetterSqlite3.Database): Promise<void> {
     throw err;
   }
   await seedDemoDataIfEmpty(runner);
+  await ensureAdminAccount(runner);
 }
 
 async function ensureInitialized(): Promise<void> {

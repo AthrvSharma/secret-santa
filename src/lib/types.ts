@@ -35,6 +35,73 @@ export function parsePreferences(
   }
 }
 
+/**
+ * Extracts a clean human-readable gift title from a store product URL path
+ * when external metadata scraping is unavailable or omitted.
+ */
+export function deriveReadableGiftTitle(rawUrl: string): string | null {
+  try {
+    const trimmed = rawUrl.trim();
+    if (!trimmed) return null;
+    const candidate = /^https?:\/\//i.test(trimmed)
+      ? trimmed
+      : `https://${trimmed}`;
+    const parsed = new URL(candidate);
+    const segments = parsed.pathname
+      .split("/")
+      .map((s) => decodeURIComponent(s).trim())
+      .filter(Boolean);
+
+    // Pick the most descriptive slug segment (skip generic route folders and SKU tokens)
+    const ignored = new Set([
+      "p",
+      "dp",
+      "gp",
+      "ip",
+      "product",
+      "products",
+      "shop",
+      "item",
+      "items",
+      "collections",
+      "collection",
+      "catalog",
+      "us",
+      "en",
+      "en-us",
+      "buy",
+      "detail",
+      "details",
+    ]);
+
+    for (let i = segments.length - 1; i >= 0; i--) {
+      const clean = segments[i]
+        .replace(/\.(html?|php|aspx?)$/i, "")
+        .replace(/[_+]+/g, " ")
+        .replace(/-/g, " ")
+        .trim();
+      if (
+        clean.length >= 3 &&
+        !ignored.has(clean.toLowerCase()) &&
+        !/^[a-z0-9]{10}$/i.test(clean) &&
+        !/^\d+$/.test(clean)
+      ) {
+        return clean
+          .replace(/\s+/g, " ")
+          .replace(/\b\w/g, (ch) => ch.toUpperCase())
+          .slice(0, 120);
+      }
+    }
+
+    const host = parsed.hostname.replace(/^www\./i, "").split(".")[0];
+    return host
+      ? `${host.charAt(0).toUpperCase()}${host.slice(1)} Gift Item`
+      : null;
+  } catch {
+    return null;
+  }
+}
+
 export type PriorityLevel = "must" | "nice" | "dream";
 export type GiftStatus = "planning" | "purchased" | "wrapped" | "shipped";
 

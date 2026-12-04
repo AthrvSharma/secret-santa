@@ -19,7 +19,7 @@ A free-tier PostgreSQL project (`secret-santa-atelier`, ref `ffxlktvguzvkthkcvsi
    - `DATABASE_URL`: your Supabase Transaction Pooler Postgres URI (with your database password)
    - `SANTA_SESSION_SECRET`: 32+ hex secret (`openssl rand -hex 32`)
    - Optional: `SANTA_SEED_DEMO="false"` to start with an empty production database
-4. Deploy! `WINTER26` demo circle seeds automatically on first request if empty (unless `SANTA_SEED_DEMO=false`), and `GET /api/health` verifies database connectivity.
+4. Deploy! A starter exchange circle (`Winter Atelier Exchange`, host login `admin` / `admin1`) seeds automatically on first request if the database is empty (unless `SANTA_SEED_DEMO=false`), and `GET /api/health` verifies database connectivity.
 
 ## Run Locally
 
@@ -30,7 +30,7 @@ npm install
 npm run dev
 ```
 
-Open [http://localhost:3000](http://localhost:3000). Demo circle code: `WINTER26` (password `winter2026`).
+Open [http://localhost:3000](http://localhost:3000) and sign in with User ID `admin` and password `admin1` (or create a new account).
 
 ## Run Verification Tests
 

@@ -49,6 +49,7 @@ export function MatchRevealView({
   const [cracked, setCracked] = useState(false);
   const [holdProgress, setHoldProgress] = useState(0);
   const [elfInput, setElfInput] = useState("");
+  const [brokenImgIds, setBrokenImgIds] = useState<Record<string, boolean>>({});
   const holdRafRef = useRef<number>(0);
   const chatScrollRef = useRef<HTMLDivElement>(null);
   const reduced = usePrefersReducedMotion();
@@ -341,11 +342,17 @@ export function MatchRevealView({
                           className="py-3.5 flex flex-wrap items-center justify-between gap-3"
                         >
                           <div className="flex items-center gap-3 min-w-0">
-                            {item.previewImage ? (
+                            {item.previewImage && !brokenImgIds[item.id] ? (
                               // eslint-disable-next-line @next/next/no-img-element
                               <img
                                 src={item.previewImage}
                                 alt={item.title}
+                                onError={() =>
+                                  setBrokenImgIds((prev) => ({
+                                    ...prev,
+                                    [item.id]: true,
+                                  }))
+                                }
                                 className="w-12 h-12 rounded-xl object-cover border border-light-outline-variant shrink-0 bg-white"
                               />
                             ) : (

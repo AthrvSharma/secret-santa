@@ -20,21 +20,31 @@ export async function POST(req: Request) {
     return rateLimitResponse(ipLimit.retryAfterSec);
   }
 
-  const parsed = await parseJsonBody<{ email?: string; password?: string }>(req);
+  const parsed = await parseJsonBody<{
+    identifier?: string;
+    email?: string;
+    password?: string;
+  }>(req);
   if (!parsed.ok) return parsed.error;
 
   try {
-    const email = (parsed.data.email ?? "").trim().toLowerCase();
+    const identifier = (parsed.data.identifier ?? parsed.data.email ?? "")
+      .trim()
+      .toLowerCase();
     const password = parsed.data.password ?? "";
 
-    if (!email || !password) {
+    if (!identifier || !password) {
       return noStoreJson(
-        { error: "Email and password are required." },
+        { error: "User ID or email and password are required." },
         { status: 400 }
       );
     }
 
-    const accountLimit = checkRateLimit(`login:acct:${ip}:${email}`, 10, 60_000);
+    const accountLimit = checkRateLimit(
+      `login:acct:${ip}:${identifier}`,
+      10,
+      60_000
+    );
     if (!accountLimit.allowed) {
       return rateLimitResponse(
         accountLimit.retryAfterSec,
@@ -47,13 +57,14 @@ export async function POST(req: Request) {
       id: string;
       password_hash: string;
       token_version: number;
-    }>("SELECT id, password_hash, token_version FROM users WHERE email = $1", [
-      email,
-    ]);
+    }>(
+      "SELECT id, password_hash, token_version FROM users WHERE LOWER(email) = $1 OR LOWER(id) = $1",
+      [identifier]
+    );
 
     if (!user || !(await verifyPassword(password, user.password_hash))) {
       return noStoreJson(
-        { error: "Invalid email or password." },
+        { error: "Invalid user ID / email or password." },
         { status: 401 }
       );
     }

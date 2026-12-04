@@ -24,6 +24,7 @@ import {
   playAtelierChime,
   ScrollTrigger,
 } from "@/lib/motion";
+import { deriveReadableGiftTitle } from "@/lib/types";
 import { SnowCanvas } from "./SnowCanvas";
 import { BurstCanvas } from "./BurstCanvas";
 import { OdometerValue, ReadFillStatement, usePrefersReducedMotion } from "./KineticText";
@@ -148,7 +149,7 @@ export function LandingScreen({ isAuthenticated = false }: LandingScreenProps) {
   );
 
   // Interactive Sandbox state
-  const [sandboxTab, setSandboxTab] = useState<"assigner" | "wishlist" | "join">(
+  const [sandboxTab, setSandboxTab] = useState<"assigner" | "wishlist">(
     "assigner"
   );
   const [blockAliceElena, setBlockAliceElena] = useState(true);
@@ -161,7 +162,6 @@ export function LandingScreen({ isAuthenticated = false }: LandingScreenProps) {
   const [shuffleCount, setShuffleCount] = useState(1);
   const [selectedViewerId, setSelectedViewerId] = useState<string>("alice");
   const [shuffling, setShuffling] = useState(false);
-  const [inviteInput, setInviteInput] = useState("WINTER26");
   const [sampleUrl, setSampleUrl] = useState(
     "https://fellowproducts.com/products/carter-move-mug"
   );
@@ -376,12 +376,6 @@ export function LandingScreen({ isAuthenticated = false }: LandingScreenProps) {
     setShuffleCount((c) => c + 1);
   }
 
-  function handleQuickJoin(e: React.FormEvent) {
-    e.preventDefault();
-    const code = inviteInput.trim().toUpperCase() || "WINTER26";
-    router.push(`/join/${encodeURIComponent(code)}`);
-  }
-
   function handleCtaMove(e: React.PointerEvent<HTMLAnchorElement>) {
     if (reduced || !window.matchMedia("(pointer: fine)").matches) return;
     const el = magneticBtnRef.current;
@@ -405,14 +399,22 @@ export function LandingScreen({ isAuthenticated = false }: LandingScreenProps) {
     SANDBOX_MEMBERS.find((m) => m.id === pairs[viewer.id]) ??
     SANDBOX_MEMBERS[1];
 
-  const previewDomain = useMemo(() => {
+  const previewInfo = useMemo(() => {
+    const trimmed = sampleUrl.trim();
     try {
-      const normalized = /^https?:\/\//i.test(sampleUrl.trim())
-        ? sampleUrl.trim()
-        : `https://${sampleUrl.trim()}`;
-      return new URL(normalized).hostname.replace(/^www\./i, "");
+      const normalized = /^https?:\/\//i.test(trimmed)
+        ? trimmed
+        : `https://${trimmed}`;
+      const urlObj = new URL(normalized);
+      return {
+        domain: urlObj.hostname.replace(/^www\./i, ""),
+        title: deriveReadableGiftTitle(normalized) || "Store Gift Item",
+      };
     } catch {
-      return "store.example.com";
+      return {
+        domain: "store.example.com",
+        title: "Ready for Your Secret Santa",
+      };
     }
   }, [sampleUrl]);
 
@@ -655,7 +657,7 @@ export function LandingScreen({ isAuthenticated = false }: LandingScreenProps) {
 
                         <div className="border-t border-light-outline-variant/80 pt-4 flex flex-col gap-3">
                           <div className="flex items-center justify-between gap-2 text-mono-md font-mono">
-                            <span className="text-frost-muted">CIRCLE /WINTER26</span>
+                            <span className="text-frost-muted">PRIVATE EXCHANGE</span>
                             <span className="text-pine font-semibold">
                               1-WAY SEALED
                             </span>
@@ -917,19 +919,6 @@ export function LandingScreen({ isAuthenticated = false }: LandingScreenProps) {
                 >
                   Store URL Preview
                 </button>
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={sandboxTab === "join"}
-                  onClick={() => setSandboxTab("join")}
-                  className={`px-4 py-1.5 rounded-md font-label text-label-sm transition cursor-pointer ${
-                    sandboxTab === "join"
-                      ? "bg-white text-frost-ink shadow-xs"
-                      : "text-frost-secondary hover:text-frost-ink"
-                  }`}
-                >
-                  Quick /join/CODE
-                </button>
               </div>
             </div>
 
@@ -1053,10 +1042,12 @@ export function LandingScreen({ isAuthenticated = false }: LandingScreenProps) {
                       </p>
                     </div>
                     <Link
-                      href="/login"
+                      href={startHref}
                       className="font-label text-label-sm text-cranberry hover:underline"
                     >
-                      Test live in /join/WINTER26 →
+                      {isAuthenticated
+                        ? "Open live circle →"
+                        : "Sign in to start a circle →"}
                     </Link>
                   </div>
                 </div>
@@ -1074,14 +1065,39 @@ export function LandingScreen({ isAuthenticated = false }: LandingScreenProps) {
                       type="url"
                       value={sampleUrl}
                       onChange={(e) => setSampleUrl(e.target.value)}
-                      placeholder="https://store.example.com/gift"
+                      placeholder="https://store.example.com/products/travel-mug"
                       className="w-full rounded-xl bg-light-surface-container-low border border-light-outline-variant px-4 py-2.5 text-body-md text-frost-ink outline-none focus-visible:ring-2 focus-visible:ring-pine"
                     />
                   </label>
+                  <div className="flex flex-wrap gap-1.5">
+                    {[
+                      {
+                        label: "Travel Mug",
+                        url: "https://fellowproducts.com/products/carter-move-mug",
+                      },
+                      {
+                        label: "Coffee Dripper",
+                        url: "https://www.hario-usa.com/products/v60-ceramic-coffee-dripper",
+                      },
+                      {
+                        label: "Dotted Notebook",
+                        url: "https://www.leuchtturm1917.us/notebook-classic.html",
+                      },
+                    ].map((preset) => (
+                      <button
+                        key={preset.label}
+                        type="button"
+                        onClick={() => setSampleUrl(preset.url)}
+                        className="px-2.5 py-1 rounded-full bg-light-surface-container border border-light-outline-variant/80 font-label text-[11px] text-frost-secondary hover:text-frost-ink cursor-pointer"
+                      >
+                        {preset.label}
+                      </button>
+                    ))}
+                  </div>
                   <p className="font-body text-body-sm text-frost-muted">
-                    Inside your workspace, pasting any store link automatically
-                    pulls the product photo and title while checking your
-                    circle&apos;s budget cap.
+                    Inside your workspace, pasting any store link fetches the
+                    live product title and photo while checking your circle&apos;s
+                    budget cap.
                   </p>
                 </div>
 
@@ -1092,10 +1108,10 @@ export function LandingScreen({ isAuthenticated = false }: LandingScreenProps) {
                     </div>
                     <div className="min-w-0">
                       <span className="font-mono text-mono-md text-pine">
-                        {previewDomain}
+                        {previewInfo.domain}
                       </span>
                       <p className="font-title text-title-md text-frost-ink truncate">
-                        Ready for Your Secret Santa
+                        {previewInfo.title}
                       </p>
                       <p className="font-body text-body-sm text-frost-muted truncate">
                         {sampleUrl}
@@ -1103,53 +1119,12 @@ export function LandingScreen({ isAuthenticated = false }: LandingScreenProps) {
                     </div>
                   </div>
                   <Link
-                    href="/login"
+                    href={wishlistHref}
                     className="btn-wax px-4 py-2 rounded-full font-label text-label-sm whitespace-nowrap"
                   >
                     Save Link
                   </Link>
                 </div>
-              </div>
-            ) : null}
-
-            {sandboxTab === "join" ? (
-              <div className="flex flex-col md:flex-row items-center justify-between gap-6 app-panel-in">
-                <div className="max-w-md">
-                  <h3 className="font-display text-headline-md text-frost-ink">
-                    Enter Your Circle Invite Code
-                  </h3>
-                  <p className="font-body text-body-sm text-frost-secondary mt-1">
-                    Jump straight to registration or sign-in with the seeded
-                    demo code <strong className="font-mono text-cranberry">WINTER26</strong>.
-                  </p>
-                </div>
-
-                <form
-                  onSubmit={handleQuickJoin}
-                  className="flex flex-wrap items-center gap-2.5 w-full md:w-auto"
-                >
-                  <div className="flex items-center rounded-full bg-light-surface-container-low border border-light-outline-variant px-4 py-2">
-                    <span className="font-mono text-mono-md text-frost-muted">
-                      /join/
-                    </span>
-                    <input
-                      type="text"
-                      aria-label="Circle invite code"
-                      value={inviteInput}
-                      onChange={(e) =>
-                        setInviteInput(e.target.value.toUpperCase())
-                      }
-                      placeholder="WINTER26"
-                      className="w-36 bg-transparent font-mono text-mono-md text-frost-ink uppercase outline-none"
-                    />
-                  </div>
-                  <button
-                    type="submit"
-                    className="btn-wax px-6 py-2.5 rounded-full font-label text-label-md cursor-pointer"
-                  >
-                    Join Circle →
-                  </button>
-                </form>
               </div>
             ) : null}
           </div>

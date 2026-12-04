@@ -1,5 +1,6 @@
 import dns from "node:dns/promises";
 import net from "node:net";
+import { deriveReadableGiftTitle } from "./types.ts";
 
 export interface LinkPreviewResult {
   valid: boolean;
@@ -95,6 +96,64 @@ function decodeHtmlEntities(input: string): string {
     .trim();
 }
 
+function extractJsonLdProduct(
+  html: string
+): { title: string | null; image: string | null } {
+  const scripts = html.matchAll(
+    /<script[^>]+type=["']application\/ld\+json["'][^>]*>([\s\S]*?)<\/script>/gi
+  );
+  for (const m of scripts) {
+    const raw = m[1]?.trim();
+    if (!raw || raw.length > 80_000) continue;
+    try {
+      const parsed = JSON.parse(raw) as unknown;
+      const queue: unknown[] = Array.isArray(parsed) ? [...parsed] : [parsed];
+      while (queue.length > 0) {
+        const node = queue.shift();
+        if (!node || typeof node !== "object") continue;
+        const obj = node as Record<string, unknown>;
+        if (Array.isArray(obj["@graph"])) {
+          queue.push(...(obj["@graph"] as unknown[]));
+        }
+        const type = String(obj["@type"] ?? "").toLowerCase();
+        if (type.includes("product") && typeof obj.name === "string" && obj.name.trim()) {
+          let image: string | null = null;
+          if (typeof obj.image === "string") {
+            image = obj.image;
+          } else if (Array.isArray(obj.image) && typeof obj.image[0] === "string") {
+            image = obj.image[0];
+          } else if (
+            obj.image &&
+            typeof obj.image === "object" &&
+            typeof (obj.image as Record<string, unknown>).url === "string"
+          ) {
+            image = String((obj.image as Record<string, unknown>).url);
+          }
+          return {
+            title: decodeHtmlEntities(obj.name).slice(0, 160),
+            image,
+          };
+        }
+      }
+    } catch {
+      // ignore invalid JSON-LD block
+    }
+  }
+  return { title: null, image: null };
+}
+
+function resolveHttpImage(rawImage: string | null, base: URL): string | null {
+  if (!rawImage) return null;
+  try {
+    const imgUrl = new URL(rawImage.trim(), base);
+    if (imgUrl.protocol === "http:" || imgUrl.protocol === "https:") {
+      return imgUrl.toString();
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
 function extractMeta(html: string, key: string): string | null {
   const escaped = key.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   const patterns = [
@@ -208,6 +267,8 @@ export async function fetchLinkPreview(rawUrl: string): Promise<LinkPreviewResul
     let currentUrl = initial;
     let res: Response | null = null;
 
+    const fallbackTitle = deriveReadableGiftTitle(normalizedUrl);
+
     for (let hop = 0; hop <= MAX_REDIRECT_HOPS; hop++) {
       const controller = new AbortController();
       const timeout = setTimeout(() => controller.abort(), 3500);
@@ -217,8 +278,10 @@ export async function fetchLinkPreview(rawUrl: string): Promise<LinkPreviewResul
           redirect: "manual",
           headers: {
             "User-Agent":
-              "Mozilla/5.0 (compatible; SecretSantaAtelier/1.0; +https://example.invalid)",
-            Accept: "text/html,application/xhtml+xml",
+              "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+            Accept:
+              "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+            "Accept-Language": "en-US,en;q=0.9",
           },
         });
       } finally {
@@ -228,13 +291,25 @@ export async function fetchLinkPreview(rawUrl: string): Promise<LinkPreviewResul
       if (res.status >= 300 && res.status < 400) {
         const location = res.headers.get("location");
         if (!location || hop === MAX_REDIRECT_HOPS) {
-          return { valid: true, normalizedUrl, domain, title: null, image: null };
+          return {
+            valid: true,
+            normalizedUrl,
+            domain,
+            title: fallbackTitle,
+            image: null,
+          };
         }
         const nextUrl = sanitizeExternalUrl(
           new URL(location, currentUrl).toString()
         );
         if (!nextUrl || !(await isPublicTarget(nextUrl))) {
-          return { valid: true, normalizedUrl, domain, title: null, image: null };
+          return {
+            valid: true,
+            normalizedUrl,
+            domain,
+            title: fallbackTitle,
+            image: null,
+          };
         }
         currentUrl = nextUrl;
         continue;
@@ -244,43 +319,59 @@ export async function fetchLinkPreview(rawUrl: string): Promise<LinkPreviewResul
     }
 
     if (!res || !res.ok) {
-      return { valid: true, normalizedUrl, domain, title: null, image: null };
+      return {
+        valid: true,
+        normalizedUrl,
+        domain,
+        title: fallbackTitle,
+        image: null,
+      };
     }
 
     const contentType = res.headers.get("content-type") ?? "";
     if (!contentType.includes("text/html")) {
-      return { valid: true, normalizedUrl, domain, title: null, image: null };
+      return {
+        valid: true,
+        normalizedUrl,
+        domain,
+        title: fallbackTitle,
+        image: null,
+      };
     }
 
     const html = await readBoundedText(res, MAX_HTML_BYTES);
+    const ld = extractJsonLdProduct(html);
     const ogTitle =
+      ld.title ||
       extractMeta(html, "og:title") ||
       extractMeta(html, "twitter:title") ||
+      extractMeta(html, "title") ||
       html.match(/<title[^>]*>([^<]+)<\/title>/i)?.[1]?.trim() ||
-      null;
+      fallbackTitle;
 
     const rawImage =
-      extractMeta(html, "og:image") || extractMeta(html, "twitter:image");
-    let resolvedImage: string | null = null;
-    if (rawImage) {
-      try {
-        const imgUrl = new URL(rawImage, currentUrl);
-        if (imgUrl.protocol === "http:" || imgUrl.protocol === "https:") {
-          resolvedImage = imgUrl.toString();
-        }
-      } catch {
-        resolvedImage = null;
-      }
-    }
+      extractMeta(html, "og:image:secure_url") ||
+      extractMeta(html, "og:image:url") ||
+      extractMeta(html, "og:image") ||
+      extractMeta(html, "twitter:image:src") ||
+      extractMeta(html, "twitter:image") ||
+      ld.image;
+    const resolvedImage = resolveHttpImage(rawImage, currentUrl);
 
     return {
       valid: true,
       normalizedUrl,
       domain,
-      title: ogTitle ? decodeHtmlEntities(ogTitle).slice(0, 160) : null,
+      title: ogTitle ? decodeHtmlEntities(ogTitle).slice(0, 160) : fallbackTitle,
       image: resolvedImage,
     };
   } catch {
-    return { valid: true, normalizedUrl, domain, title: null, image: null };
+    return {
+      valid: true,
+      normalizedUrl,
+      domain,
+      title: deriveReadableGiftTitle(normalizedUrl),
+      image: null,
+    };
   }
 }

@@ -14,7 +14,8 @@ import { getDb, prepareSqlForSqlite } from "./db.ts";
 import { generateSecretSantaAssignments } from "./assigner.ts";
 import { getGroupWorkspace, getUserGroups } from "./queries.ts";
 import { sanitizeExternalUrl } from "./link-preview.ts";
-import { EMPTY_PREFERENCES } from "./types.ts";
+import { deriveReadableGiftTitle, EMPTY_PREFERENCES } from "./types.ts";
+import bcrypt from "bcryptjs";
 
 after(() => {
   try {
@@ -54,6 +55,52 @@ test("sanitizeExternalUrl blocks localhost, private ranges, cloud metadata, and 
 
   const clean = sanitizeExternalUrl("fellowproducts.com/products/carter");
   assert.equal(clean?.toString(), "https://fellowproducts.com/products/carter");
+});
+
+test("deriveReadableGiftTitle extracts clean product titles from URL paths", () => {
+  assert.equal(
+    deriveReadableGiftTitle("https://fellowproducts.com/products/carter-move-mug"),
+    "Carter Move Mug"
+  );
+  assert.equal(
+    deriveReadableGiftTitle("https://www.leuchtturm1917.us/notebook-classic.html"),
+    "Notebook Classic"
+  );
+});
+
+test("seeded admin account authenticates with admin1 and has host access", async () => {
+  const adminDbDir = fs.mkdtempSync(path.join(os.tmpdir(), "santa-admin-test-"));
+  const adminDbPath = path.join(adminDbDir, "admin-test.db");
+  try {
+    const prevPath = process.env.SANTA_SQLITE_PATH;
+    const prevSeed = process.env.SANTA_SEED_DEMO;
+    process.env.SANTA_SQLITE_PATH = adminDbPath;
+    process.env.SANTA_SEED_DEMO = "true";
+    // Reset module cache globals cleanly for isolated DB verification
+    global.__santaSqliteConn = undefined;
+    global.__santaInitPromise = undefined;
+
+    const adminDb = await getDb();
+    const row = await adminDb.queryOne<{ id: string; password_hash: string }>(
+      "SELECT id, password_hash FROM users WHERE LOWER(id) = $1",
+      ["admin"]
+    );
+    assert.ok(row);
+    assert.equal(await bcrypt.compare("admin1", row.password_hash), true);
+
+    const groupRow = await adminDb.queryOne<{ host_user_id: string }>(
+      "SELECT host_user_id FROM groups WHERE id = $1",
+      ["demo-group-atelier"]
+    );
+    assert.equal(groupRow?.host_user_id, "admin");
+
+    process.env.SANTA_SQLITE_PATH = prevPath;
+    process.env.SANTA_SEED_DEMO = prevSeed;
+    global.__santaSqliteConn = undefined;
+    global.__santaInitPromise = undefined;
+  } finally {
+    fs.rmSync(adminDbDir, { recursive: true, force: true });
+  }
 });
 
 test("120 concurrent users join, run batched transactional draw, and enforce strict one-way anonymity", async () => {

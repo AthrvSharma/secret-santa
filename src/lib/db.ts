@@ -2,9 +2,19 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import bcrypt from "bcryptjs";
-import type BetterSqlite3 from "better-sqlite3";
 import type { Pool, PoolClient, QueryResultRow } from "pg";
 import { EMPTY_PREFERENCES } from "./types.ts";
+
+export interface SqliteLikeStatement {
+  all(...params: unknown[]): unknown[];
+  get(...params: unknown[]): unknown;
+  run(...params: unknown[]): { changes: number | bigint };
+}
+
+export interface SqliteLikeConn {
+  exec(sql: string): void;
+  prepare(sql: string): SqliteLikeStatement;
+}
 
 export type DbEngine = "postgresql" | "sqlite";
 
@@ -40,7 +50,7 @@ declare global {
   // eslint-disable-next-line no-var
   var __santaPgPool: Pool | undefined;
   // eslint-disable-next-line no-var
-  var __santaSqliteConn: BetterSqlite3.Database | undefined;
+  var __santaSqliteConn: SqliteLikeConn | undefined;
   // eslint-disable-next-line no-var
   var __santaInitPromise: Promise<void> | undefined;
   // eslint-disable-next-line no-var
@@ -554,13 +564,13 @@ function makePgRunner(client: Pool | PoolClient): DbQueryRunner {
   };
 }
 
-function makeSqliteRunner(conn: BetterSqlite3.Database): DbQueryRunner {
+function makeSqliteRunner(conn: SqliteLikeConn): DbQueryRunner {
   return {
     engine: "sqlite",
     async query<T extends object>(sql: string, params: unknown[] = []) {
       const prepared = prepareSqlForSqlite(sql, params);
       const rows = conn.prepare(prepared.sql).all(...prepared.params);
-      return rows as T[];
+      return rows.map((r) => ({ ...(r as object) })) as T[];
     },
     async queryOne<T extends object>(
       sql: string,
@@ -568,12 +578,12 @@ function makeSqliteRunner(conn: BetterSqlite3.Database): DbQueryRunner {
     ) {
       const prepared = prepareSqlForSqlite(sql, params);
       const row = conn.prepare(prepared.sql).get(...prepared.params);
-      return (row as T | undefined) ?? null;
+      return row ? ({ ...(row as object) } as T) : null;
     },
     async execute(sql: string, params: unknown[] = []) {
       const prepared = prepareSqlForSqlite(sql, params);
       const info = conn.prepare(prepared.sql).run(...prepared.params);
-      return { rowCount: info.changes };
+      return { rowCount: Number(info.changes) };
     },
     forUpdateSuffix() {
       return "";
@@ -606,7 +616,7 @@ async function getPgPool(): Promise<Pool> {
   return pool;
 }
 
-async function getSqliteConn(): Promise<BetterSqlite3.Database> {
+async function getSqliteConn(): Promise<SqliteLikeConn> {
   if (global.__santaSqliteConn) return global.__santaSqliteConn;
 
   if (
@@ -621,17 +631,46 @@ async function getSqliteConn(): Promise<BetterSqlite3.Database> {
   const sqlitePath = process.env.SANTA_SQLITE_PATH?.trim() || DEFAULT_SQLITE_PATH;
   fs.mkdirSync(path.dirname(sqlitePath), { recursive: true });
 
-  const { default: Database } = await import("better-sqlite3");
-  const db = new Database(sqlitePath);
-  db.pragma("journal_mode = WAL");
-  db.pragma("synchronous = NORMAL");
-  db.pragma("foreign_keys = ON");
-  db.pragma("busy_timeout = 5000");
-  db.pragma("cache_size = -16000");
-  db.pragma("temp_store = MEMORY");
+  try {
+    const { default: Database } = await import("better-sqlite3");
+    const db = new Database(sqlitePath);
+    db.pragma("journal_mode = WAL");
+    db.pragma("synchronous = NORMAL");
+    db.pragma("foreign_keys = ON");
+    db.pragma("busy_timeout = 5000");
+    db.pragma("cache_size = -16000");
+    db.pragma("temp_store = MEMORY");
 
-  global.__santaSqliteConn = db;
-  return db;
+    global.__santaSqliteConn = db;
+    return db;
+  } catch (err) {
+    // Fallback cleanly to Node 22+ built-in `node:sqlite` if native `better-sqlite3`
+    // was compiled against a different NODE_MODULE_VERSION on the developer's machine.
+    try {
+      const getBuiltin = (
+        process as unknown as { getBuiltinModule?: (id: string) => unknown }
+      ).getBuiltinModule;
+      const mod = getBuiltin?.("node:sqlite") as
+        | { DatabaseSync?: new (file: string) => SqliteLikeConn }
+        | undefined;
+      if (!mod?.DatabaseSync) {
+        throw err;
+      }
+      const db = new mod.DatabaseSync(sqlitePath);
+      db.exec(`
+        PRAGMA journal_mode = WAL;
+        PRAGMA synchronous = NORMAL;
+        PRAGMA foreign_keys = ON;
+        PRAGMA busy_timeout = 5000;
+        PRAGMA cache_size = -16000;
+        PRAGMA temp_store = MEMORY;
+      `);
+      global.__santaSqliteConn = db;
+      return db;
+    } catch {
+      throw err;
+    }
+  }
 }
 
 async function initPostgres(pool: Pool): Promise<void> {
@@ -688,7 +727,7 @@ async function initPostgres(pool: Pool): Promise<void> {
   }
 }
 
-async function initSqlite(conn: BetterSqlite3.Database): Promise<void> {
+async function initSqlite(conn: SqliteLikeConn): Promise<void> {
   const runner = makeSqliteRunner(conn);
   conn.exec("BEGIN IMMEDIATE");
   try {

@@ -14,7 +14,11 @@ import { getDb, prepareSqlForSqlite } from "./db.ts";
 import { generateSecretSantaAssignments } from "./assigner.ts";
 import { getGroupWorkspace, getUserGroups } from "./queries.ts";
 import { isGenericOrBlockedTitle, sanitizeExternalUrl } from "./link-preview.ts";
-import { deriveReadableGiftTitle, EMPTY_PREFERENCES } from "./types.ts";
+import {
+  deriveReadableGiftTitle,
+  EMPTY_PREFERENCES,
+  isLikelyLogoOrIconUrl,
+} from "./types.ts";
 import bcrypt from "bcryptjs";
 
 after(() => {
@@ -45,6 +49,10 @@ test("sanitizeExternalUrl blocks localhost, private ranges, cloud metadata, and 
     "http://192.168.1.1",
     "http://172.16.5.9",
     "http://[::1]:8080",
+    "http://[ff02::1]/",
+    "http://[64:ff9b::1]/",
+    "https://example.com:6379/",
+    "https://example.com:5432/",
     "http://user:pass@example.com",
     "javascript:alert(1)",
     "file:///etc/passwd",
@@ -83,6 +91,47 @@ test("deriveReadableGiftTitle extracts clean product titles from URL paths", () 
   assert.equal(
     deriveReadableGiftTitle("https://www.flipkart.com/search?q=wireless+headphones"),
     "Wireless Headphones"
+  );
+  assert.equal(
+    deriveReadableGiftTitle(
+      "https://www.zepto.com/pn/grand-theft-auto-vi/b3e1e443-3228-4346-ad85-9ec24fbe22b2"
+    ),
+    "Grand Theft Auto Vi"
+  );
+  assert.equal(
+    deriveReadableGiftTitle("https://cdn.example.com/photos/espresso-tamper-kit.webp"),
+    "Espresso Tamper Kit"
+  );
+});
+
+test("isLikelyLogoOrIconUrl filters brand logos and favicons while allowing product photos", () => {
+  assert.equal(
+    isLikelyLogoOrIconUrl(
+      "https://t2.gstatic.com/faviconV2?client=SOCIAL&url=https://zepto.com&size=128"
+    ),
+    true
+  );
+  assert.equal(
+    isLikelyLogoOrIconUrl(
+      "https://www.orbitkey.com/cdn/shop/files/Orbitkey_logo_orbitkey_black_1-01_1200x1200.png"
+    ),
+    true
+  );
+  assert.equal(
+    isLikelyLogoOrIconUrl("https://www.zepto.com/apple-touch-icon.png"),
+    true
+  );
+  assert.equal(
+    isLikelyLogoOrIconUrl(
+      "https://fellowproducts.com/cdn/shop/files/Web_PDP_CarterMoveMug-16oz_Sienna_2.png"
+    ),
+    false
+  );
+  assert.equal(
+    isLikelyLogoOrIconUrl(
+      "https://cdn.zeptonow.com/production/tr:w-400,ar-1-1/cms/product_variant/item-photo.webp"
+    ),
+    false
   );
 });
 
@@ -233,15 +282,17 @@ test("120 concurrent users join, run batched transactional draw, and enforce str
   const drawElapsedMs = performance.now() - t0;
   assert.ok(drawElapsedMs < 500, `Expected 120-user draw < 500ms, got ${drawElapsedMs}ms`);
 
-  // Verify host workspace: loads cleanly, sees all 120 members,
-  // sees outgoing match != user-1, NEVER sees own claimedBySanta or incoming Santa identity!
+  // Verify host workspace: loads cleanly, sees all 120 members, inviteCode, and exclusions
   const hostGroups = await getUserGroups(hostId);
   assert.equal(hostGroups.length, 1);
   assert.equal(hostGroups[0].memberCount, 120);
+  assert.equal(hostGroups[0].inviteCode, "GALA120");
 
   const ws = await getGroupWorkspace(groupId, hostId);
   assert.ok(ws);
   assert.equal(ws.members.length, 120);
+  assert.equal(ws.exclusions.length, 1);
+  assert.equal(ws.group.inviteCode, "GALA120");
   assert.ok(ws.outgoingMatch);
   assert.notEqual(ws.outgoingMatch.recipient.id, hostId);
   assert.notEqual(ws.outgoingMatch.recipient.id, "user-1");
@@ -256,4 +307,14 @@ test("120 concurrent users join, run batched transactional draw, and enforce str
     "elfMessages",
     "giftStatus",
   ]);
+
+  // Verify non-host participant CANNOT see host exclusions or inviteCode
+  const memberGroups = await getUserGroups("user-1");
+  assert.equal(memberGroups.length, 1);
+  assert.equal(memberGroups[0].inviteCode, "");
+
+  const memberWs = await getGroupWorkspace(groupId, "user-1");
+  assert.ok(memberWs);
+  assert.equal(memberWs.exclusions.length, 0);
+  assert.equal(memberWs.group.inviteCode, "");
 });

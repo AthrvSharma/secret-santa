@@ -1,10 +1,21 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useRef, useState } from "react";
+import dynamic from "next/dynamic";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
+import { useGSAP } from "@gsap/react";
 import { ArrowLeft, ArrowRight, Eye, EyeOff, Lock, ShieldCheck, Users } from "lucide-react";
+import { ensureGsap } from "@/lib/motion";
 import { SnowCanvas } from "./SnowCanvas";
+import { CrimsonWaxSeal } from "./DispatchVisuals";
+import { usePrefersReducedMotion } from "./KineticText";
+import { MagneticBox, TiltCard } from "./animations/MotionPrimitives";
+
+const AuthCrest3D = dynamic(
+  () => import("./three/AuthCrest3D").then((mod) => mod.AuthCrest3D),
+  { ssr: false }
+);
 
 interface AuthScreenProps {
   initialInviteCode?: string;
@@ -14,6 +25,8 @@ type AuthTab = "signin" | "register";
 
 export function AuthScreen({ initialInviteCode = "" }: AuthScreenProps) {
   const router = useRouter();
+  const rootRef = useRef<HTMLDivElement>(null);
+  const reduced = usePrefersReducedMotion();
   const [tab, setTab] = useState<AuthTab>(initialInviteCode ? "register" : "signin");
   const [name, setName] = useState("");
   const [identifier, setIdentifier] = useState("");
@@ -21,6 +34,22 @@ export function AuthScreen({ initialInviteCode = "" }: AuthScreenProps) {
   const [showPw, setShowPw] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
+
+  useGSAP(
+    () => {
+      if (reduced) return;
+      const gsap = ensureGsap();
+      gsap.from(".auth-reveal", {
+        y: 20,
+        opacity: 0,
+        duration: 0.62,
+        stagger: 0.08,
+        ease: "outOfCut",
+        clearProps: "transform,opacity",
+      });
+    },
+    { scope: rootRef, dependencies: [reduced] }
+  );
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -74,11 +103,14 @@ export function AuthScreen({ initialInviteCode = "" }: AuthScreenProps) {
   const activeIdx = tab === "signin" ? 0 : 1;
 
   return (
-    <div className="relative z-20 min-h-screen flex flex-col justify-between px-4 sm:px-6 py-6 sm:py-8">
+    <div
+      ref={rootRef}
+      className="relative z-20 min-h-screen flex flex-col justify-between px-4 sm:px-6 py-6 sm:py-8"
+    >
       <SnowCanvas flakeCount={55} zIndexClass="z-10" />
 
       {/* Compact Chrome Header */}
-      <header className="relative z-20 max-w-[1100px] w-full mx-auto surface-liquid-chrome rounded-full px-5 py-2.5 flex items-center justify-between gap-4">
+      <header className="auth-reveal relative z-20 max-w-[1100px] w-full mx-auto surface-liquid-chrome rounded-full px-5 py-2.5 flex items-center justify-between gap-4">
         <Link href="/landing" className="inline-flex items-center gap-2.5">
           <span className="w-2.5 h-2.5 rounded-full bg-cranberry" />
           <span className="font-display text-headline-md text-frost-ink">
@@ -96,14 +128,23 @@ export function AuthScreen({ initialInviteCode = "" }: AuthScreenProps) {
 
       {/* Architectural 5:7 Auth Folio */}
       <main className="relative z-20 max-w-[980px] w-full mx-auto my-8 grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">
-        {/* Left 5 Cols: Deep Spruce Secrecy Briefing */}
-        <section className="lg:col-span-5 surface-spruce-chamber rounded-[26px] p-7 sm:p-9 flex flex-col justify-between gap-8">
+        {/* Left 5 Cols: Deep Spruce Secrecy Briefing + 3D Wax Seal Crest */}
+        <TiltCard
+          glowTone="gold"
+          intensity={4}
+          className="auth-reveal lg:col-span-5 surface-spruce-chamber rounded-[26px] p-7 sm:p-9 flex flex-col justify-between gap-6"
+        >
           <div className="flex flex-col gap-4">
-            <div className="inline-flex items-center gap-2 text-gold-soft">
-              <ShieldCheck className="w-4 h-4 text-gold-warm" aria-hidden="true" />
-              <span className="font-mono text-[11px] uppercase tracking-wider">
-                Private &amp; Secret Circles
-              </span>
+            <div className="flex items-start justify-between gap-3">
+              <div className="inline-flex items-center gap-2 text-gold-soft">
+                <ShieldCheck className="w-4 h-4 text-gold-warm" aria-hidden="true" />
+                <span className="font-mono text-[11px] uppercase tracking-wider">
+                  Private &amp; Secret Circles
+                </span>
+              </div>
+              <AuthCrest3D
+                fallback={<CrimsonWaxSeal size="md" label="SS" />}
+              />
             </div>
             <h1 className="font-display text-display-lg-mobile sm:text-display-lg text-white text-display-3d-gold">
               Your private exchange desk.
@@ -140,10 +181,10 @@ export function AuthScreen({ initialInviteCode = "" }: AuthScreenProps) {
               </div>
             </div>
           </div>
-        </section>
+        </TiltCard>
 
         {/* Right 7 Cols: Elevated Porcelain Form Sheet */}
-        <section className="lg:col-span-7 surface-elevated rounded-[26px] p-7 sm:p-9 flex flex-col justify-center gap-6">
+        <section className="auth-reveal lg:col-span-7 surface-elevated rounded-[26px] p-7 sm:p-9 flex flex-col justify-center gap-6">
           {/* Sliding-Pill Segmented Control */}
           <div
             className="relative grid grid-cols-2 p-1 rounded-full bg-light-surface-container border border-light-outline-variant/80"
@@ -268,14 +309,16 @@ export function AuthScreen({ initialInviteCode = "" }: AuthScreenProps) {
               </div>
             ) : null}
 
-            <button
-              type="submit"
-              disabled={loading}
-              className="btn-wax mt-1 w-full inline-flex items-center justify-center gap-2 px-6 py-3.5 rounded-full font-label text-label-lg disabled:opacity-55 cursor-pointer"
-            >
-              <span>{loading ? "Entering Circle…" : submitLabel}</span>
-              <ArrowRight className="w-4 h-4" aria-hidden="true" />
-            </button>
+            <MagneticBox className="w-full">
+              <button
+                type="submit"
+                disabled={loading}
+                className="btn-wax mt-1 w-full inline-flex items-center justify-center gap-2 px-6 py-3.5 rounded-full font-label text-label-lg disabled:opacity-55 cursor-pointer"
+              >
+                <span>{loading ? "Entering Circle…" : submitLabel}</span>
+                <ArrowRight className="w-4 h-4" aria-hidden="true" />
+              </button>
+            </MagneticBox>
           </form>
         </section>
       </main>

@@ -88,7 +88,7 @@ export async function getUserGroups(userId: string): Promise<GroupSummary[]> {
   return rows.map((r) => ({
     id: r.id,
     name: r.name,
-    inviteCode: r.invite_code,
+    inviteCode: r.host_user_id === userId ? r.invite_code : "",
     budgetCap: r.budget_cap,
     exchangeDate: r.exchange_date,
     description: r.description,
@@ -132,10 +132,12 @@ export async function getGroupWorkspace(
 
   if (!groupRow) return null;
 
+  const isHost = groupRow.host_user_id === userId;
+
   const group: GroupSummary = {
     id: groupRow.id,
     name: groupRow.name,
-    inviteCode: groupRow.invite_code,
+    inviteCode: isHost ? groupRow.invite_code : "",
     budgetCap: groupRow.budget_cap,
     exchangeDate: groupRow.exchange_date,
     description: groupRow.description,
@@ -172,24 +174,26 @@ export async function getGroupWorkspace(
         `,
         [groupId]
       ),
-      db.query<{
-        id: string;
-        user_a_id: string;
-        user_a_name: string;
-        user_b_id: string;
-        user_b_name: string;
-      }>(
-        `
-        SELECT
-          e.id, e.user_a_id, ua.name AS user_a_name,
-          e.user_b_id, ub.name AS user_b_name
-        FROM exclusions e
-        INNER JOIN users ua ON ua.id = e.user_a_id
-        INNER JOIN users ub ON ub.id = e.user_b_id
-        WHERE e.group_id = $1
-        `,
-        [groupId]
-      ),
+      isHost
+        ? db.query<{
+            id: string;
+            user_a_id: string;
+            user_a_name: string;
+            user_b_id: string;
+            user_b_name: string;
+          }>(
+            `
+            SELECT
+              e.id, e.user_a_id, ua.name AS user_a_name,
+              e.user_b_id, ub.name AS user_b_name
+            FROM exclusions e
+            INNER JOIN users ua ON ua.id = e.user_a_id
+            INNER JOIN users ub ON ub.id = e.user_b_id
+            WHERE e.group_id = $1
+            `,
+            [groupId]
+          )
+        : Promise.resolve([]),
       db.query<WishlistRow>(
         `SELECT * FROM wishlist_items WHERE group_id = $1 AND user_id = $2 ORDER BY created_at DESC`,
         [groupId, userId]

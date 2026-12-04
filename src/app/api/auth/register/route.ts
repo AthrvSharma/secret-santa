@@ -73,7 +73,7 @@ export async function POST(req: Request) {
 
     const outcome = await db.transaction(async (tx) => {
       const existing = await tx.queryOne<{ id: string }>(
-        "SELECT id FROM users WHERE email = $1",
+        "SELECT id FROM users WHERE LOWER(email) = $1",
         [email]
       );
       if (existing) {

@@ -5,6 +5,7 @@ import { Lock, ShieldAlert, ShieldCheck } from "lucide-react";
 import { GiftStatus, GroupWorkspaceData, PublicUser } from "@/lib/types";
 import { hasValidDerangement } from "@/lib/motion";
 import { OdometerValue } from "./KineticText";
+import { MagneticBox } from "./animations/MotionPrimitives";
 
 interface CircleDashboardViewProps {
   user: PublicUser;
@@ -15,6 +16,7 @@ interface CircleDashboardViewProps {
   onAddExclusion: (userAId: string, userBId: string) => Promise<void>;
   onRemoveExclusion: (ruleId: string) => Promise<void>;
   onOpenRevealTab: () => void;
+  onOpenWishlistTab: () => void;
 }
 
 const DELIVERY_STAGES: Array<{ key: GiftStatus; label: string }> = [
@@ -39,6 +41,7 @@ export function CircleDashboardView({
   onAddExclusion,
   onRemoveExclusion,
   onOpenRevealTab,
+  onOpenWishlistTab,
 }: CircleDashboardViewProps) {
   const [filter, setFilter] = useState<"all" | "pending">("all");
   const [searchQuery, setSearchQuery] = useState("");
@@ -77,6 +80,7 @@ export function CircleDashboardView({
   }, [now, workspace.group.exchangeDate]);
 
   const isHost = workspace.group.hostUserId === user.id;
+  const hostMember = workspace.members.find((m) => m.isHost);
   const readyCount = workspace.members.filter((m) => m.wishlistCount > 0).length;
   const totalCount = workspace.members.length;
   const readinessPct =
@@ -143,21 +147,24 @@ export function CircleDashboardView({
         <div className="flex-1 max-w-xl flex flex-col gap-2">
           <div className="h-1.5 rounded-full bg-light-surface-container-high overflow-hidden">
             <div
-              className="h-full rounded-full bg-pine transition-all duration-300 ease-[var(--ease-settle)]"
+              className={`h-full rounded-full bg-pine transition-all duration-500 ease-[var(--ease-settle)] ${
+                incomingProgressPct > 0 ? "progress-beam" : ""
+              }`}
               style={{ width: `${incomingProgressPct}%` }}
             />
           </div>
           <div className="grid grid-cols-4 gap-2">
             {DELIVERY_STAGES.map((stage, idx) => {
               const done = incomingStageIdx >= idx;
+              const current = incomingStageIdx === idx;
               return (
                 <div key={stage.key} className="flex items-center gap-1.5">
                   <span
-                    className={`w-5 h-5 rounded-full flex items-center justify-center font-mono text-[11px] shrink-0 transition-colors ${
+                    className={`w-5 h-5 rounded-full flex items-center justify-center font-mono text-[11px] shrink-0 transition-all ${
                       done
-                        ? "bg-pine text-white"
+                        ? "bg-pine text-white shadow-xs"
                         : "bg-light-surface-container-high text-frost-muted"
-                    }`}
+                    } ${current ? "ring-2 ring-pine/30 scale-105" : ""}`}
                   >
                     {idx + 1}
                   </span>
@@ -175,7 +182,7 @@ export function CircleDashboardView({
         </div>
       </section>
 
-      {/* Asymmetrical 7 : 5 Workspace Split (Roster Ledger + Host Dispatch Sheet) */}
+      {/* Asymmetrical 7 : 5 Workspace Split (Roster Ledger + Host Dispatch OR Participant Exchange Details) */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch">
         {/* Left 7 Cols: Circle Roster & Readiness Ledger */}
         <section className="lg:col-span-7 surface-elevated rounded-2xl p-6 flex flex-col gap-5">
@@ -216,31 +223,33 @@ export function CircleDashboardView({
                 </button>
               </div>
 
-              <button
-                type="button"
-                disabled={readyCount === totalCount}
-                onClick={async () => {
-                  const pendingNames = workspace.members
-                    .filter((m) => m.wishlistCount === 0)
-                    .map((m) => m.name.split(" ")[0]);
-                  const link = `${window.location.origin}/join/${workspace.group.inviteCode}`;
-                  const note = `Friendly Secret Santa reminder for ${pendingNames.join(", ")}: please add your wishlist items before the draw (${link}).`;
-                  try {
-                    await navigator.clipboard.writeText(note);
-                  } catch {
-                    // clipboard fallback ignored
-                  }
-                  setNudged(true);
-                  setTimeout(() => setNudged(false), 2400);
-                }}
-                className="px-3.5 py-1.5 rounded-full bg-cranberry/10 text-cranberry font-label text-label-sm hover:bg-cranberry/15 disabled:opacity-50 disabled:cursor-default transition-colors cursor-pointer"
-              >
-                {readyCount === totalCount
-                  ? "All Ready"
-                  : nudged
-                  ? "✓ Reminder Copied"
-                  : "Remind Pending"}
-              </button>
+              {isHost ? (
+                <button
+                  type="button"
+                  disabled={readyCount === totalCount}
+                  onClick={async () => {
+                    const pendingNames = workspace.members
+                      .filter((m) => m.wishlistCount === 0)
+                      .map((m) => m.name.split(" ")[0]);
+                    const link = `${window.location.origin}/join/${workspace.group.inviteCode}`;
+                    const note = `Friendly Secret Santa reminder for ${pendingNames.join(", ")}: please add your wishlist items before the draw (${link}).`;
+                    try {
+                      await navigator.clipboard.writeText(note);
+                    } catch {
+                      // clipboard fallback ignored
+                    }
+                    setNudged(true);
+                    setTimeout(() => setNudged(false), 2400);
+                  }}
+                  className="px-3.5 py-1.5 rounded-full bg-cranberry/10 text-cranberry font-label text-label-sm hover:bg-cranberry/15 disabled:opacity-50 disabled:cursor-default transition-colors cursor-pointer"
+                >
+                  {readyCount === totalCount
+                    ? "All Ready"
+                    : nudged
+                    ? "✓ Reminder Copied"
+                    : "Remind Pending"}
+                </button>
+              ) : null}
             </div>
           </header>
 
@@ -297,7 +306,7 @@ export function CircleDashboardView({
                 return (
                   <div
                     key={m.id}
-                    className="py-3 flex items-center justify-between gap-3"
+                    className="py-3 px-2 -mx-2 rounded-xl flex items-center justify-between gap-3 transition-colors hover:bg-light-surface-container-low/75"
                   >
                     <div className="flex items-center gap-3 min-w-0">
                       <div
@@ -350,23 +359,25 @@ export function CircleDashboardView({
                   : "Your wax-sealed envelope is ready to unwrap."
                 : "Sealed envelopes unlock once the host triggers the draw."}
             </p>
-            <button
-              type="button"
-              onClick={onOpenRevealTab}
-              className="btn-wax px-5 py-2.5 rounded-full font-label text-label-md cursor-pointer"
-            >
-              Open Wax-Seal Reveal
-            </button>
+            <MagneticBox>
+              <button
+                type="button"
+                onClick={onOpenRevealTab}
+                className="btn-wax px-5 py-2.5 rounded-full font-label text-label-md cursor-pointer"
+              >
+                Open Wax-Seal Reveal
+              </button>
+            </MagneticBox>
           </div>
         </section>
 
-        {/* Right 5 Cols: Host Dispatch Sheet & Live Exclusion Matrix */}
+        {/* Right 5 Cols: Host Dispatch (Host only) OR Exchange Details (Participants) */}
         <section className="lg:col-span-5 surface-elevated rounded-2xl p-6 flex flex-col justify-between gap-5">
           <div className="flex flex-col gap-5">
             <header className="flex items-center justify-between gap-2 border-b border-light-outline-variant/65 pb-4">
               <div>
                 <h2 className="font-display text-headline-md text-frost-ink">
-                  Host Dispatch
+                  {isHost ? "Host Dispatch" : "Exchange Details"}
                 </h2>
                 <p className="font-body text-body-sm text-frost-muted">
                   Exchange on {shortExchangeDate}
@@ -413,154 +424,186 @@ export function CircleDashboardView({
               </div>
             </div>
 
-            {/* Custom Domain Instrument: Constraint Matrix & Feasibility Checker */}
-            <div className="flex flex-col gap-3">
-              <div className="flex items-center justify-between">
-                <h3 className="font-title text-title-md text-frost-ink">
-                  Do-Not-Match Constraints
-                </h3>
-                {isHost && workspace.group.drawStatus === "open" ? (
-                  <button
-                    type="button"
-                    onClick={() => setShowRuleForm((v) => !v)}
-                    className="px-3 py-1 rounded-full bg-cranberry/10 text-cranberry font-label text-label-sm hover:bg-cranberry/15 cursor-pointer"
-                  >
-                    {showRuleForm ? "Close" : "+ Add Rule"}
-                  </button>
-                ) : null}
-              </div>
-
-              {showRuleForm && isHost && workspace.members.length >= 2 ? (
-                <div className="rounded-xl bg-light-surface-container p-3.5 border border-light-outline-variant/80 flex flex-col gap-2.5">
-                  <div className="grid grid-cols-2 gap-2">
-                    <select
-                      aria-label="First excluded participant"
-                      value={ruleA}
-                      onChange={(e) => setRuleA(e.target.value)}
-                      className="rounded-lg bg-white border border-light-outline-variant px-2.5 py-1.5 text-body-sm text-frost-ink"
-                    >
-                      {workspace.members.map((m) => (
-                        <option key={m.id} value={m.id}>
-                          {m.name}
-                        </option>
-                      ))}
-                    </select>
-                    <select
-                      aria-label="Second excluded participant"
-                      value={ruleB}
-                      onChange={(e) => setRuleB(e.target.value)}
-                      className="rounded-lg bg-white border border-light-outline-variant px-2.5 py-1.5 text-body-sm text-frost-ink"
-                    >
-                      {workspace.members.map((m) => (
-                        <option key={m.id} value={m.id}>
-                          {m.name}
-                        </option>
-                      ))}
-                    </select>
+            {isHost ? (
+              <>
+                {/* Custom Domain Instrument: Host-Only Constraint Matrix & Feasibility Checker */}
+                <div className="flex flex-col gap-3">
+                  <div className="flex items-center justify-between">
+                    <h3 className="font-title text-title-md text-frost-ink">
+                      Do-Not-Match Constraints
+                    </h3>
+                    {workspace.group.drawStatus === "open" ? (
+                      <button
+                        type="button"
+                        onClick={() => setShowRuleForm((v) => !v)}
+                        className="px-3 py-1 rounded-full bg-cranberry/10 text-cranberry font-label text-label-sm hover:bg-cranberry/15 cursor-pointer"
+                      >
+                        {showRuleForm ? "Close" : "+ Add Rule"}
+                      </button>
+                    ) : null}
                   </div>
 
-                  {!candidateRuleFeasible ? (
-                    <p className="text-body-sm text-cranberry font-medium flex items-center gap-1.5">
-                      <ShieldAlert className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                      Adding this rule leaves no valid Secret Santa cycle.
-                    </p>
+                  {showRuleForm && workspace.members.length >= 2 ? (
+                    <div className="rounded-xl bg-light-surface-container p-3.5 border border-light-outline-variant/80 flex flex-col gap-2.5">
+                      <div className="grid grid-cols-2 gap-2">
+                        <select
+                          aria-label="First excluded participant"
+                          value={ruleA}
+                          onChange={(e) => setRuleA(e.target.value)}
+                          className="rounded-lg bg-white border border-light-outline-variant px-2.5 py-1.5 text-body-sm text-frost-ink"
+                        >
+                          {workspace.members.map((m) => (
+                            <option key={m.id} value={m.id}>
+                              {m.name}
+                            </option>
+                          ))}
+                        </select>
+                        <select
+                          aria-label="Second excluded participant"
+                          value={ruleB}
+                          onChange={(e) => setRuleB(e.target.value)}
+                          className="rounded-lg bg-white border border-light-outline-variant px-2.5 py-1.5 text-body-sm text-frost-ink"
+                        >
+                          {workspace.members.map((m) => (
+                            <option key={m.id} value={m.id}>
+                              {m.name}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+
+                      {!candidateRuleFeasible ? (
+                        <p className="text-body-sm text-cranberry font-medium flex items-center gap-1.5">
+                          <ShieldAlert className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                          Adding this rule leaves no valid Secret Santa cycle.
+                        </p>
+                      ) : null}
+
+                      <button
+                        type="button"
+                        disabled={busy || ruleA === ruleB || !candidateRuleFeasible}
+                        onClick={async () => {
+                          await onAddExclusion(ruleA, ruleB);
+                          setShowRuleForm(false);
+                        }}
+                        className="w-full py-2 rounded-full bg-pine text-white font-label text-label-sm hover:brightness-110 disabled:opacity-50 cursor-pointer"
+                      >
+                        Save Exclusion Pair
+                      </button>
+                    </div>
                   ) : null}
 
-                  <button
-                    type="button"
-                    disabled={busy || ruleA === ruleB || !candidateRuleFeasible}
-                    onClick={async () => {
-                      await onAddExclusion(ruleA, ruleB);
-                      setShowRuleForm(false);
-                    }}
-                    className="w-full py-2 rounded-full bg-pine text-white font-label text-label-sm hover:brightness-110 disabled:opacity-50 cursor-pointer"
+                  <div
+                    className={`divide-y divide-light-outline-variant/55 border-t border-b border-light-outline-variant/55 ${
+                      workspace.exclusions.length > 5
+                        ? "max-h-[240px] overflow-y-auto pr-1"
+                        : ""
+                    }`}
                   >
-                    Save Exclusion Pair
-                  </button>
-                </div>
-              ) : null}
-
-              <div
-                className={`divide-y divide-light-outline-variant/55 border-t border-b border-light-outline-variant/55 ${
-                  workspace.exclusions.length > 5
-                    ? "max-h-[240px] overflow-y-auto pr-1"
-                    : ""
-                }`}
-              >
-                {workspace.exclusions.length === 0 ? (
-                  <p className="py-3 text-body-sm text-frost-muted text-center">
-                    No exclusion rules added yet.
-                  </p>
-                ) : (
-                  workspace.exclusions.map((rule) => (
-                    <div
-                      key={rule.id}
-                      className="py-2.5 flex items-center justify-between gap-2 text-body-sm text-frost-ink"
-                    >
-                      <span className="truncate">
-                        {rule.userAName} ↔ {rule.userBName}
-                      </span>
-                      {isHost && workspace.group.drawStatus === "open" ? (
-                        <button
-                          type="button"
-                          onClick={() => onRemoveExclusion(rule.id)}
-                          className="font-label text-label-sm text-cranberry hover:underline cursor-pointer shrink-0"
+                    {workspace.exclusions.length === 0 ? (
+                      <p className="py-3 text-body-sm text-frost-muted text-center">
+                        No exclusion rules added yet.
+                      </p>
+                    ) : (
+                      workspace.exclusions.map((rule) => (
+                        <div
+                          key={rule.id}
+                          className="py-2.5 flex items-center justify-between gap-2 text-body-sm text-frost-ink"
                         >
-                          Remove
-                        </button>
-                      ) : (
-                        <span className="font-mono text-[11px] text-frost-muted">
-                          Blocked
-                        </span>
-                      )}
-                    </div>
-                  ))
-                )}
-              </div>
-            </div>
+                          <span className="truncate">
+                            {rule.userAName} ↔ {rule.userBName}
+                          </span>
+                          {workspace.group.drawStatus === "open" ? (
+                            <button
+                              type="button"
+                              onClick={() => onRemoveExclusion(rule.id)}
+                              className="font-label text-label-sm text-cranberry hover:underline cursor-pointer shrink-0"
+                            >
+                              Remove
+                            </button>
+                          ) : (
+                            <span className="font-mono text-[11px] text-frost-muted">
+                              Blocked
+                            </span>
+                          )}
+                        </div>
+                      ))
+                    )}
+                  </div>
+                </div>
 
-            {/* Live Graph Solvability Status */}
-            <div
-              className={`rounded-xl px-4 py-3 flex items-center justify-between gap-2 border ${
-                workspace.group.drawStatus === "drawn"
-                  ? "bg-pine/8 border-pine/25 text-pine"
-                  : currentCycleFeasible
-                  ? "bg-gold-soft/75 border-gold-warm/35 text-light-tertiary"
-                  : "bg-light-error-container border-cranberry/30 text-cranberry"
-              }`}
-            >
-              <span className="inline-flex items-center gap-2 font-body text-body-sm font-medium">
-                {currentCycleFeasible ? (
-                  <ShieldCheck className="w-4 h-4 shrink-0" aria-hidden="true" />
-                ) : (
-                  <ShieldAlert className="w-4 h-4 shrink-0" aria-hidden="true" />
-                )}
-                {workspace.group.drawStatus === "drawn"
-                  ? `Verified Cycle · ${totalCount}/${totalCount} paired`
-                  : currentCycleFeasible
-                  ? "Cycle solvable · Ready to draw"
-                  : "Remove an exclusion to unlock draw"}
-              </span>
-            </div>
+                {/* Live Graph Solvability Status */}
+                <div
+                  className={`rounded-xl px-4 py-3 flex items-center justify-between gap-2 border ${
+                    workspace.group.drawStatus === "drawn"
+                      ? "bg-pine/8 border-pine/25 text-pine"
+                      : currentCycleFeasible
+                      ? "bg-gold-soft/75 border-gold-warm/35 text-light-tertiary"
+                      : "bg-light-error-container border-cranberry/30 text-cranberry"
+                  }`}
+                >
+                  <span className="inline-flex items-center gap-2 font-body text-body-sm font-medium">
+                    {currentCycleFeasible ? (
+                      <ShieldCheck className="w-4 h-4 shrink-0" aria-hidden="true" />
+                    ) : (
+                      <ShieldAlert className="w-4 h-4 shrink-0" aria-hidden="true" />
+                    )}
+                    {workspace.group.drawStatus === "drawn"
+                      ? `Verified Cycle · ${totalCount}/${totalCount} paired`
+                      : currentCycleFeasible
+                      ? "Cycle solvable · Ready to draw"
+                      : "Remove an exclusion to unlock draw"}
+                  </span>
+                </div>
+              </>
+            ) : (
+              /* Clean Participant View (no host controls or exclusion rules exposed) */
+              <div className="flex flex-col gap-4">
+                {workspace.group.description ? (
+                  <div className="rounded-xl bg-light-surface-container-low border border-light-outline-variant/75 p-4">
+                    <span className="block font-mono text-[10.5px] uppercase tracking-wider text-frost-muted mb-1">
+                      Circle Note
+                    </span>
+                    <p className="font-body text-body-sm text-frost-ink">
+                      {workspace.group.description}
+                    </p>
+                  </div>
+                ) : null}
+
+                <div className="rounded-xl bg-pine/6 border border-pine/20 px-4 py-3.5 flex flex-col gap-1">
+                  <span className="inline-flex items-center gap-2 font-label text-label-sm text-pine">
+                    <ShieldCheck className="w-4 h-4 shrink-0" aria-hidden="true" />
+                    One-Way Secrecy Protected
+                  </span>
+                  <p className="font-body text-body-sm text-frost-secondary">
+                    Hosted by {hostMember?.name ?? "Circle Host"}. Only you can
+                    view your outgoing match, and your Secret Santa remains hidden
+                    until gift night.
+                  </p>
+                </div>
+              </div>
+            )}
           </div>
 
           {isHost ? (
             <div className="grid grid-cols-2 gap-2.5 pt-1">
-              <button
-                type="button"
-                disabled={
-                  busy ||
-                  workspace.group.drawStatus === "drawn" ||
-                  totalCount < 2 ||
-                  !currentCycleFeasible
-                }
-                onClick={onRunAssigner}
-                className="btn-wax px-4 py-2.5 rounded-full font-label text-label-md disabled:opacity-50 cursor-pointer"
-              >
-                {workspace.group.drawStatus === "drawn"
-                  ? "Cycle Active"
-                  : "Run Assigner"}
-              </button>
+              <MagneticBox className="w-full">
+                <button
+                  type="button"
+                  disabled={
+                    busy ||
+                    workspace.group.drawStatus === "drawn" ||
+                    totalCount < 2 ||
+                    !currentCycleFeasible
+                  }
+                  onClick={onRunAssigner}
+                  className="btn-wax w-full px-4 py-2.5 rounded-full font-label text-label-md disabled:opacity-50 cursor-pointer"
+                >
+                  {workspace.group.drawStatus === "drawn"
+                    ? "Cycle Active"
+                    : "Run Assigner"}
+                </button>
+              </MagneticBox>
               <button
                 type="button"
                 disabled={busy || workspace.group.drawStatus !== "drawn"}
@@ -571,9 +614,26 @@ export function CircleDashboardView({
               </button>
             </div>
           ) : (
-            <p className="font-body text-body-sm text-frost-muted text-center">
-              Only the circle host can trigger or reset the random draw.
-            </p>
+            <div className="grid grid-cols-2 gap-2.5 pt-1">
+              <button
+                type="button"
+                onClick={onOpenWishlistTab}
+                className="px-4 py-2.5 rounded-full bg-pine text-white font-label text-label-md hover:brightness-110 transition cursor-pointer"
+              >
+                My Wishlist
+              </button>
+              <MagneticBox className="w-full">
+                <button
+                  type="button"
+                  onClick={onOpenRevealTab}
+                  className="btn-wax w-full px-4 py-2.5 rounded-full font-label text-label-md cursor-pointer"
+                >
+                  {workspace.group.drawStatus === "drawn"
+                    ? "Unwrap Match"
+                    : "Reveal Status"}
+                </button>
+              </MagneticBox>
+            </div>
           )}
         </section>
       </div>

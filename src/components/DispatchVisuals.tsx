@@ -1,6 +1,7 @@
 "use client";
 
 import React from "react";
+import { isLikelyLogoOrIconUrl, safeExternalHref } from "@/lib/types";
 
 export interface RingMember {
   id: string;
@@ -457,13 +458,10 @@ export function StoreWishThumbnail({
       ? "w-12 h-12 rounded-xl"
       : "w-11 h-11 rounded-lg";
 
-  const showImg = Boolean(image && !broken);
-  const isBadgeIcon = Boolean(
-    image &&
-      /(?:app-icon|favicon|faviconV2|gstatic\.com|apple-touch|logo_lite|logo)/i.test(
-        image
-      )
-  );
+  const safeImage = safeExternalHref(image);
+  const isBadgeIcon = isLikelyLogoOrIconUrl(safeImage);
+  // Never display generic store favicons/logos in place of a product photo
+  const showImg = Boolean(safeImage && !broken && !isBadgeIcon);
 
   const cleanDomain = (domain ?? "").replace(/^www\./i, "");
   const root = cleanDomain.split(".")[0] ?? "";
@@ -471,16 +469,15 @@ export function StoreWishThumbnail({
     ? root.slice(0, 2).toUpperCase()
     : "G";
 
-  if (showImg && image) {
+  if (showImg && safeImage) {
     return (
       // eslint-disable-next-line @next/next/no-img-element
       <img
-        src={image}
+        src={safeImage}
         alt={title}
+        referrerPolicy="no-referrer"
         onError={onBroken}
-        className={`${sizeClass} ${
-          isBadgeIcon ? "object-contain p-1.5" : "object-cover"
-        } border border-light-outline-variant shrink-0 bg-white shadow-xs`}
+        className={`${sizeClass} object-cover border border-light-outline-variant shrink-0 bg-white shadow-xs`}
       />
     );
   }

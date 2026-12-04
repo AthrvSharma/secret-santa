@@ -135,6 +135,8 @@ body {
 
 /* Tactile 3D Pressed Wax Signet Button */
 .btn-wax {
+  position: relative;
+  overflow: hidden;
   background: linear-gradient(160deg, #C22332 0%, #9E1621 52%, #760C15 100%);
   color: #FFFFFF;
   border: 1px solid rgba(255, 244, 245, 0.28);
@@ -144,18 +146,35 @@ body {
     0 4px 0 #5D0911,
     0 12px 24px -6px rgba(158, 22, 33, 0.45);
   transition:
-    transform 140ms var(--ease-settle),
+    transform 160ms var(--ease-settle),
     filter 180ms var(--ease-settle),
-    box-shadow 140ms var(--ease-settle);
+    box-shadow 160ms var(--ease-settle);
+}
+.btn-wax::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    115deg,
+    transparent 20%,
+    rgba(255, 248, 232, 0.28) 48%,
+    transparent 74%
+  );
+  transform: translateX(-130%);
+  transition: transform 560ms var(--ease-out-of-cut);
+  pointer-events: none;
+}
+.btn-wax:hover:not(:disabled)::after {
+  transform: translateX(130%);
 }
 .btn-wax:hover:not(:disabled) {
   filter: brightness(1.06);
-  transform: translateY(-1px);
+  transform: translateY(-2px);
   box-shadow:
     inset 0 1.5px 0 rgba(255, 255, 255, 0.48),
     inset 0 -2px 0 rgba(70, 5, 10, 0.45),
-    0 5px 0 #5D0911,
-    0 16px 30px -6px rgba(158, 22, 33, 0.52);
+    0 6px 0 #5D0911,
+    0 18px 34px -6px rgba(158, 22, 33, 0.55);
 }
 .btn-wax:active:not(:disabled) {
   transform: translateY(2px) scale(0.99);
@@ -164,6 +183,48 @@ body {
     0 1px 0 #5D0911,
     0 6px 14px -4px rgba(158, 22, 33, 0.4);
   transition-duration: 95ms;
+}
+
+/* Shimmer scan utility for live loading / link inspection states */
+@keyframes shimmerScan {
+  0% {
+    transform: translateX(-120%);
+  }
+  100% {
+    transform: translateX(120%);
+  }
+}
+
+.shimmer-scan {
+  position: relative;
+  overflow: hidden;
+}
+.shimmer-scan::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(196, 137, 28, 0.16) 50%,
+    transparent 100%
+  );
+  animation: shimmerScan 1.35s ease-in-out infinite;
+  pointer-events: none;
+}
+
+/* Luminous pine-gold progress beam */
+@keyframes progressGlow {
+  0%, 100% {
+    box-shadow: 0 0 8px rgba(37, 89, 67, 0.35);
+  }
+  50% {
+    box-shadow: 0 0 16px rgba(196, 137, 28, 0.55);
+  }
+}
+
+.progress-beam {
+  animation: progressGlow 2.4s ease-in-out infinite;
 }
 
 /* Sculpted 3D Letterpress & Cast Typography Utilities */
@@ -352,22 +413,45 @@ body {
 @keyframes appPanelIn {
   0% {
     opacity: 0;
-    transform: translate3d(0, 6px, 0);
+    transform: perspective(1200px) rotateX(-3.5deg) translate3d(0, 12px, -18px) scale(0.988);
   }
   100% {
     opacity: 1;
-    transform: translate3d(0, 0, 0);
+    transform: perspective(1200px) rotateX(0deg) translate3d(0, 0, 0) scale(1);
   }
 }
 
 @keyframes revealUnfold {
   0% {
     opacity: 0;
-    transform: perspective(900px) rotateX(-8deg) scale(0.97) translate3d(0, 12px, 0);
+    transform: perspective(1000px) rotateX(-10deg) scale(0.96) translate3d(0, 18px, -24px);
   }
   100% {
     opacity: 1;
-    transform: perspective(900px) rotateX(0deg) scale(1) translate3d(0, 0, 0);
+    transform: perspective(1000px) rotateX(0deg) scale(1) translate3d(0, 0, 0);
+  }
+}
+
+@keyframes cardFlipSwap {
+  0% {
+    opacity: 0;
+    transform: perspective(900px) rotateY(-12deg) translate3d(0, 8px, 0) scale(0.975);
+  }
+  100% {
+    opacity: 1;
+    transform: perspective(900px) rotateY(0deg) translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes shufflePulse {
+  0% {
+    transform: perspective(900px) rotateX(0deg) scale(1);
+  }
+  45% {
+    transform: perspective(900px) rotateX(10deg) scale(0.97);
+  }
+  100% {
+    transform: perspective(900px) rotateX(0deg) scale(1);
   }
 }
 
@@ -388,10 +472,16 @@ body {
     animation: sealBreath 2.8s ease-in-out infinite;
   }
   .app-panel-in {
-    animation: appPanelIn 200ms var(--ease-out-of-cut) both;
+    animation: appPanelIn 320ms var(--ease-out-of-cut) both;
   }
   .reveal-unfold {
-    animation: revealUnfold 560ms var(--ease-out-of-cut) both;
+    animation: revealUnfold 640ms var(--ease-out-of-cut) both;
+  }
+  .card-flip-swap {
+    animation: cardFlipSwap 380ms var(--ease-out-of-cut) both;
+  }
+  .shuffle-pulse {
+    animation: shufflePulse 360ms var(--ease-settle) both;
   }
 }
 
@@ -421,7 +511,7 @@ dialog.glass-dialog {
 
 @media (prefers-reduced-motion: no-preference) {
   dialog.glass-dialog {
-    transform: translateY(10px) scale(0.985);
+    transform: perspective(1100px) rotateX(-5deg) translateY(14px) scale(0.97);
   }
 }
 
@@ -444,9 +534,9 @@ dialog.glass-dialog[open] {
 
 @media (prefers-reduced-motion: no-preference) {
   dialog.glass-dialog[open] {
-    transform: translateY(0) scale(1);
+    transform: perspective(1100px) rotateX(0deg) translateY(0) scale(1);
     @starting-style {
-      transform: translateY(10px) scale(0.985);
+      transform: perspective(1100px) rotateX(-5deg) translateY(14px) scale(0.97);
     }
   }
 }

@@ -3,11 +3,12 @@
 import React, { useEffect, useRef, useState } from "react";
 import dynamic from "next/dynamic";
 import { Check, ExternalLink, Lock, Sparkles } from "lucide-react";
-import { GiftStatus, GroupWorkspaceData } from "@/lib/types";
+import { GiftStatus, GroupWorkspaceData, safeExternalHref } from "@/lib/types";
 import { playAtelierChime } from "@/lib/motion";
 import { BurstCanvas } from "./BurstCanvas";
 import { CrimsonWaxSeal, StoreWishThumbnail } from "./DispatchVisuals";
 import { usePrefersReducedMotion } from "./KineticText";
+import { MagneticBox, TiltCard } from "./animations/MotionPrimitives";
 
 const RevealEnvelope3D = dynamic(
   () => import("./RevealEnvelope3D").then((mod) => mod.RevealEnvelope3D),
@@ -51,6 +52,7 @@ export function MatchRevealView({
   const [elfInput, setElfInput] = useState("");
   const [brokenImgIds, setBrokenImgIds] = useState<Record<string, boolean>>({});
   const holdRafRef = useRef<number>(0);
+  const unwrapTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const chatScrollRef = useRef<HTMLDivElement>(null);
   const reduced = usePrefersReducedMotion();
 
@@ -63,13 +65,20 @@ export function MatchRevealView({
   }, [match?.elfMessages.length]);
 
   useEffect(() => {
-    return () => cancelAnimationFrame(holdRafRef.current);
+    return () => {
+      cancelAnimationFrame(holdRafRef.current);
+      if (unwrapTimerRef.current) clearTimeout(unwrapTimerRef.current);
+    };
   }, []);
 
   if (!match) {
     return (
       <div className="flex-1 flex items-center justify-center py-10">
-        <section className="w-full max-w-xl surface-elevated rounded-[26px] p-10 flex flex-col items-center text-center gap-5">
+        <TiltCard
+          glowTone="gold"
+          intensity={3.5}
+          className="w-full max-w-xl surface-elevated rounded-[26px] p-10 flex flex-col items-center text-center gap-5"
+        >
           <span className="px-3.5 py-1 rounded-full bg-pine/10 font-mono text-[11.5px] uppercase tracking-wider text-pine">
             {workspace.group.name} · Open
           </span>
@@ -84,21 +93,23 @@ export function MatchRevealView({
             <button
               type="button"
               onClick={onGoToWishlist}
-              className="px-6 py-3 rounded-full bg-pine text-white font-label text-label-md hover:brightness-110 cursor-pointer"
+              className="px-6 py-3 rounded-full bg-pine text-white font-label text-label-md hover:brightness-110 transition cursor-pointer"
             >
               Go to My Wishlist
             </button>
             {isHost ? (
-              <button
-                type="button"
-                onClick={onGoToCircle}
-                className="btn-wax px-6 py-3 rounded-full font-label text-label-md cursor-pointer"
-              >
-                Open Random Assigner
-              </button>
+              <MagneticBox>
+                <button
+                  type="button"
+                  onClick={onGoToCircle}
+                  className="btn-wax px-6 py-3 rounded-full font-label text-label-md cursor-pointer"
+                >
+                  Open Random Assigner
+                </button>
+              </MagneticBox>
             ) : null}
           </div>
-        </section>
+        </TiltCard>
       </div>
     );
   }
@@ -110,7 +121,7 @@ export function MatchRevealView({
   );
 
   async function triggerUnwrap() {
-    if (busy) return;
+    if (busy || cracked) return;
     setCracked(true);
     setBurstKey((k) => k + 1);
     playAtelierChime("seal");
@@ -123,14 +134,15 @@ export function MatchRevealView({
       return;
     }
 
-    setTimeout(async () => {
+    if (unwrapTimerRef.current) clearTimeout(unwrapTimerRef.current);
+    unwrapTimerRef.current = setTimeout(async () => {
       setPreviewSealed(false);
       setCracked(false);
       setHoldProgress(0);
       if (!match?.revealedAt) {
         await onRevealMatch();
       }
-    }, 340);
+    }, 1020);
   }
 
   function startHold() {
@@ -183,7 +195,11 @@ export function MatchRevealView({
         {!isRevealed ? (
           /* CEREMONY STATE: Sealed Linen Envelope & Interactive Crimson Wax Seal */
           <div className="flex items-center justify-center py-4">
-            <section className="w-full max-w-xl surface-elevated rounded-[28px] p-8 sm:p-12 flex flex-col items-center text-center gap-6">
+            <TiltCard
+              glowTone="gold"
+              intensity={3.2}
+              className="w-full max-w-xl surface-elevated rounded-[28px] p-8 sm:p-12 flex flex-col items-center text-center gap-6"
+            >
               <span className="px-3.5 py-1 rounded-full bg-pine/10 font-mono text-[11px] uppercase tracking-wider text-pine">
                 {workspace.group.name} · Outgoing Match
               </span>
@@ -240,20 +256,22 @@ export function MatchRevealView({
                 }
               />
 
-              <button
-                type="button"
-                disabled={busy}
-                onPointerDown={startHold}
-                onPointerUp={cancelHold}
-                onPointerLeave={cancelHold}
-                onClick={() => void triggerUnwrap()}
-                className="btn-wax px-8 py-3.5 rounded-full font-label text-label-lg cursor-pointer"
-              >
-                {busy || cracked
-                  ? "Breaking Wax Seal…"
-                  : "Break Wax Seal & Reveal"}
-              </button>
-            </section>
+              <MagneticBox>
+                <button
+                  type="button"
+                  disabled={busy}
+                  onPointerDown={startHold}
+                  onPointerUp={cancelHold}
+                  onPointerLeave={cancelHold}
+                  onClick={() => void triggerUnwrap()}
+                  className="btn-wax px-8 py-3.5 rounded-full font-label text-label-lg cursor-pointer"
+                >
+                  {busy || cracked
+                    ? "Breaking Wax Seal…"
+                    : "Break Wax Seal & Reveal"}
+                </button>
+              </MagneticBox>
+            </TiltCard>
           </div>
         ) : (
           /* ACTIVE SANTA WORKBENCH: Revealed Match + Secret Claim + Stepper + Ask the Elf */
@@ -339,7 +357,7 @@ export function MatchRevealView({
                       return (
                         <article
                           key={item.id}
-                          className="py-3.5 flex flex-wrap items-center justify-between gap-3"
+                          className="py-3.5 px-2 -mx-2 rounded-xl flex flex-wrap items-center justify-between gap-3 transition-colors hover:bg-light-surface-container-low/75"
                         >
                           <div className="flex items-center gap-3 min-w-0">
                             <StoreWishThumbnail
@@ -372,9 +390,9 @@ export function MatchRevealView({
                                   </span>
                                 ) : null}
                               </div>
-                              {item.productUrl ? (
+                              {safeExternalHref(item.productUrl) ? (
                                 <a
-                                  href={item.productUrl}
+                                  href={safeExternalHref(item.productUrl)!}
                                   target="_blank"
                                   rel="noopener noreferrer"
                                   className="inline-flex items-center gap-1 font-label text-label-sm text-pine hover:underline"
@@ -476,7 +494,7 @@ export function MatchRevealView({
                     return (
                       <div
                         key={msg.id}
-                        className={`max-w-[85%] rounded-xl px-4 py-2.5 text-body-sm ${
+                        className={`app-panel-in max-w-[85%] rounded-xl px-4 py-2.5 text-body-sm ${
                           isMine
                             ? "self-end bg-cranberry text-white"
                             : "self-start bg-light-surface-container border border-light-outline-variant text-frost-ink"

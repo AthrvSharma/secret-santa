@@ -9,3 +9,5 @@ data/
 *.tsbuildinfo
 .DS_Store
 *.log
+.vercel
+.env*

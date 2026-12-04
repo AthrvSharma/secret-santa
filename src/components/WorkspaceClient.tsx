@@ -20,11 +20,14 @@ import {
   PublicUser,
 } from "@/lib/types";
 import { SnowCanvas } from "./SnowCanvas";
+import { BurstCanvas } from "./BurstCanvas";
 import { GlassModal } from "./GlassModal";
 import { CommandItem, CommandPalette } from "./CommandPalette";
 import { CircleDashboardView } from "./CircleDashboardView";
 import { WishlistBuilderView } from "./WishlistBuilderView";
 import { MatchRevealView } from "./MatchRevealView";
+import { CrimsonWaxSeal } from "./DispatchVisuals";
+import { MagneticBox, TiltCard } from "./animations/MotionPrimitives";
 
 interface WorkspaceClientProps {
   user: PublicUser;
@@ -57,6 +60,7 @@ export function WorkspaceClient({
   );
   const [busy, setBusy] = useState(false);
   const [copiedInvite, setCopiedInvite] = useState(false);
+  const [burstKey, setBurstKey] = useState(0);
   const [toast, setToast] = useState<{
     type: "ok" | "err";
     text: string;
@@ -172,6 +176,7 @@ export function WorkspaceClient({
         setActiveTab("circle");
         router.replace(`/?group=${encodeURIComponent(data.groupId)}&tab=circle`);
         await refreshWorkspace(data.groupId);
+        setBurstKey((k) => k + 1);
         notify("ok", `Created circle! Invite link ready to copy.`);
       }
     } finally {
@@ -194,6 +199,7 @@ export function WorkspaceClient({
         notify("err", data.error || "Random assigner failed.");
       } else {
         await refreshWorkspace();
+        setBurstKey((k) => k + 1);
         notify(
           "ok",
           `New cycle drawn! ${data.assignedCount}/${data.assignedCount} paired.`
@@ -263,6 +269,7 @@ export function WorkspaceClient({
   async function handleAddWish(payload: {
     title?: string;
     productUrl: string;
+    imageUrl?: string;
     priceText?: string;
     priority?: PriorityLevel;
   }) {
@@ -280,6 +287,30 @@ export function WorkspaceClient({
       } else {
         await refreshWorkspace();
         notify("ok", "Product wish added!");
+      }
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleUpdateWishImage(
+    itemId: string,
+    imageUrl: string | null
+  ) {
+    if (!workspace) return;
+    setBusy(true);
+    try {
+      const res = await fetch(`/api/groups/${workspace.group.id}/wishlist`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ itemId, imageUrl }),
+      });
+      const data = (await res.json()) as { error?: string };
+      if (!res.ok) {
+        notify("err", data.error || "Could not update product photo.");
+      } else {
+        await refreshWorkspace();
+        notify("ok", imageUrl ? "Product photo updated!" : "Photo cleared.");
       }
     } finally {
       setBusy(false);
@@ -443,12 +474,14 @@ export function WorkspaceClient({
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [handleSelectTab]);
 
+  const isHost = workspace?.group.hostUserId === user.id;
+
   const paletteCommands: CommandItem[] = useMemo(() => {
     const list: CommandItem[] = [
       {
         id: "tab-circle",
         group: "View",
-        label: "Open Circle & Host Dashboard",
+        label: isHost ? "Open Circle & Host Dashboard" : "Open My Circle",
         shortcut: "1",
         onRun: () => handleSelectTab("circle"),
       },
@@ -473,7 +506,7 @@ export function WorkspaceClient({
         onRun: () => setShowCreateGroup(true),
       },
     ];
-    if (workspace) {
+    if (workspace && isHost) {
       list.push({
         id: "action-copy",
         group: "Invite",
@@ -498,16 +531,16 @@ export function WorkspaceClient({
     handleCopyInvite,
     handleSelectTab,
     handleSwitchGroup,
+    isHost,
     workspace,
   ]);
-
-  const isHost = workspace?.group.hostUserId === user.id;
   const tabIndex =
     activeTab === "circle" ? 0 : activeTab === "wishlist" ? 1 : 2;
 
   return (
     <div className="relative z-20 min-h-screen flex flex-col">
       <SnowCanvas flakeCount={48} zIndexClass="z-10" />
+      <BurstCanvas triggerKey={burstKey} />
 
       <div className="relative z-20 flex-1 max-w-[1240px] w-full mx-auto px-4 sm:px-6 py-5 sm:py-7 flex flex-col gap-6">
         {/* Compact Floating Liquid Glass Instrument Header */}
@@ -551,7 +584,7 @@ export function WorkspaceClient({
             />
             {(
               [
-                { id: "circle", label: "Circle & Host" },
+                { id: "circle", label: isHost ? "Circle & Host" : "My Circle" },
                 { id: "wishlist", label: "My Wishlist" },
                 { id: "reveal", label: "Wax-Seal Reveal" },
               ] as const
@@ -573,7 +606,7 @@ export function WorkspaceClient({
           </nav>
 
           <div className="flex items-center gap-2 order-2 lg:order-3">
-            {workspace ? (
+            {workspace && isHost ? (
               <button
                 type="button"
                 onClick={handleCopyInvite}
@@ -655,7 +688,12 @@ export function WorkspaceClient({
         ) : null}
 
         {!workspace ? (
-          <section className="mx-auto mt-10 w-full max-w-xl surface-elevated rounded-[26px] p-10 text-center flex flex-col items-center gap-5">
+          <TiltCard
+            glowTone="gold"
+            intensity={3.5}
+            className="mx-auto mt-10 w-full max-w-xl surface-elevated rounded-[26px] p-10 text-center flex flex-col items-center gap-5"
+          >
+            <CrimsonWaxSeal size="md" label="SS" />
             <h1 className="font-display text-display-lg text-frost-ink text-display-3d">
               Welcome, {user.name.split(" ")[0]}.
             </h1>
@@ -664,15 +702,17 @@ export function WorkspaceClient({
               your friends or team to begin.
             </p>
             <div className="flex flex-wrap justify-center gap-3">
-              <button
-                type="button"
-                onClick={() => setShowCreateGroup(true)}
-                className="btn-wax px-6 py-3 rounded-full font-label text-label-md cursor-pointer"
-              >
-                Create a Circle
-              </button>
+              <MagneticBox>
+                <button
+                  type="button"
+                  onClick={() => setShowCreateGroup(true)}
+                  className="btn-wax px-6 py-3 rounded-full font-label text-label-md cursor-pointer"
+                >
+                  Create a Circle
+                </button>
+              </MagneticBox>
             </div>
-          </section>
+          </TiltCard>
         ) : (
           <main className="flex-1">
             {activeTab === "circle" ? (
@@ -686,6 +726,7 @@ export function WorkspaceClient({
                   onAddExclusion={handleAddExclusion}
                   onRemoveExclusion={handleRemoveExclusion}
                   onOpenRevealTab={() => handleSelectTab("reveal")}
+                  onOpenWishlistTab={() => handleSelectTab("wishlist")}
                 />
               </div>
             ) : null}
@@ -699,6 +740,7 @@ export function WorkspaceClient({
                   onAddWish={handleAddWish}
                   onDeleteWish={handleDeleteWish}
                   onToggleTopPick={handleToggleTopPick}
+                  onUpdateWishImage={handleUpdateWishImage}
                   onSaveHints={handleSaveHints}
                   onSendIncomingElfReply={(msg) =>
                     handleSendElfMessage("giftee", msg)

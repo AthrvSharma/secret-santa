@@ -1,14 +1,17 @@
 "use client";
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ExternalLink, Gift, Sparkles } from "lucide-react";
+import { ExternalLink, Gift, ImagePlus, Sparkles } from "lucide-react";
 import {
   BioPreferences,
   GroupWorkspaceData,
+  isLikelyLogoOrIconUrl,
   PriorityLevel,
   PublicUser,
+  safeExternalHref,
 } from "@/lib/types";
 import { StoreWishThumbnail } from "./DispatchVisuals";
+import { TiltCard } from "./animations/MotionPrimitives";
 
 interface WishlistBuilderViewProps {
   user: PublicUser;
@@ -17,11 +20,13 @@ interface WishlistBuilderViewProps {
   onAddWish: (payload: {
     title?: string;
     productUrl: string;
+    imageUrl?: string;
     priceText?: string;
     priority?: PriorityLevel;
   }) => Promise<void>;
   onDeleteWish: (itemId: string) => Promise<void>;
   onToggleTopPick: (itemId: string, nextPriority: PriorityLevel) => Promise<void>;
+  onUpdateWishImage: (itemId: string, imageUrl: string | null) => Promise<void>;
   onSaveHints: (prefs: BioPreferences) => Promise<void>;
   onSendIncomingElfReply: (message: string) => Promise<void>;
 }
@@ -38,17 +43,23 @@ export function WishlistBuilderView({
   onAddWish,
   onDeleteWish,
   onToggleTopPick,
+  onUpdateWishImage,
   onSaveHints,
   onSendIncomingElfReply,
 }: WishlistBuilderViewProps) {
   const [urlInput, setUrlInput] = useState("");
+  const [imageUrlInput, setImageUrlInput] = useState("");
+  const [showImageField, setShowImageField] = useState(false);
   const [priceInput, setPriceInput] = useState("");
   const [titleInput, setTitleInput] = useState("");
   const [ogPreview, setOgPreview] = useState<{
     title: string | null;
     image: string | null;
     domain: string | null;
+    imageKind?: string;
   } | null>(null);
+  const [editingPhotoId, setEditingPhotoId] = useState<string | null>(null);
+  const [editingPhotoVal, setEditingPhotoVal] = useState("");
   const [checkingOg, setCheckingOg] = useState(false);
   const [previewError, setPreviewError] = useState<string | null>(null);
   const [previewImgFailed, setPreviewImgFailed] = useState(false);
@@ -130,12 +141,18 @@ export function WishlistBuilderView({
           title?: string | null;
           image?: string | null;
           domain?: string | null;
+          imageKind?: string;
         };
           if (res.ok) {
+            const cleanImg =
+              data.image && !isLikelyLogoOrIconUrl(data.image)
+                ? data.image
+                : null;
             setOgPreview({
               title: data.title ?? null,
-              image: data.image ?? null,
+              image: cleanImg,
               domain: data.domain ?? liveDomain,
+              imageKind: data.imageKind,
             });
             if (
               data.title &&
@@ -158,13 +175,13 @@ export function WishlistBuilderView({
       [liveDomain, urlInput]
     );
 
-  // Automatically enrich older saved wishlist items whose thumbnail was missing
+  // Automatically enrich saved wishlist items missing a real product photo
   useEffect(() => {
     const missing = workspace.myWishlist
       .filter(
         (item) =>
           Boolean(item.productUrl) &&
-          !item.previewImage &&
+          (!item.previewImage || isLikelyLogoOrIconUrl(item.previewImage)) &&
           !hydratedIdsRef.current.has(item.id)
       )
       .slice(0, 4);
@@ -180,8 +197,13 @@ export function WishlistBuilderView({
         body: JSON.stringify({ url: item.productUrl }),
       })
         .then((r) => (r.ok ? r.json() : null))
-        .then((data: { image?: string | null } | null) => {
-          if (!cancelled && data?.image) {
+        .then((data: { image?: string | null; imageKind?: string } | null) => {
+          if (
+            !cancelled &&
+            data?.image &&
+            data.imageKind !== "none" &&
+            !isLikelyLogoOrIconUrl(data.image)
+          ) {
             setHydratedImages((prev) => ({
               ...prev,
               [item.id]: data.image as string,
@@ -208,14 +230,17 @@ export function WishlistBuilderView({
 
   async function handleSubmitWish(e: React.FormEvent) {
     e.preventDefault();
-    if (!urlInput.trim() && !titleInput.trim()) return;
+    if (!urlInput.trim() && !titleInput.trim() && !imageUrlInput.trim()) return;
     await onAddWish({
       title: titleInput.trim() || undefined,
       productUrl: urlInput.trim(),
+      imageUrl: imageUrlInput.trim() || undefined,
       priceText: priceInput.trim() || undefined,
       priority: "nice",
     });
     setUrlInput("");
+    setImageUrlInput("");
+    setShowImageField(false);
     setPriceInput("");
     setTitleInput("");
     setOgPreview(null);
@@ -236,12 +261,25 @@ export function WishlistBuilderView({
   }
 
   const count = workspace.myWishlist.length;
+  const activePreviewImage = useMemo(() => {
+    const manual = safeExternalHref(imageUrlInput);
+    if (manual) return manual;
+    if (ogPreview?.image && !isLikelyLogoOrIconUrl(ogPreview.image)) {
+      return ogPreview.image;
+    }
+    return null;
+  }, [imageUrlInput, ogPreview?.image]);
+
   const statusPillText = isOverCap
     ? `Over ${workspace.group.budgetCap} Cap`
     : checkingOg
     ? "Loading Preview…"
+    : activePreviewImage && ogPreview?.imageKind === "direct"
+    ? "Direct Image"
+    : activePreviewImage
+    ? "Photo Ready"
     : ogPreview?.title
-    ? "Preview Ready"
+    ? "Title Ready"
     : liveDomain
     ? "Link Ready"
     : "Auto-Preview";
@@ -274,7 +312,7 @@ export function WishlistBuilderView({
             >
               <label className="md:col-span-6 flex flex-col gap-1.5">
                 <span className="font-label text-label-md text-frost-ink">
-                  Store Product URL
+                  Store Product URL or Direct Image Link
                 </span>
                 <input
                   type="text"
@@ -285,7 +323,7 @@ export function WishlistBuilderView({
                     setPreviewError(null);
                   }}
                   onBlur={() => void inspectUrl(false)}
-                  placeholder="https://kinto-usa.com/products/travel-tumbler"
+                  placeholder="https://store.com/product or direct image link"
                   className="w-full rounded-xl bg-light-surface-container-low border border-light-outline-variant px-3.5 py-2.5 text-body-md text-frost-ink placeholder:text-frost-muted/70 focus-visible:ring-2 focus-visible:ring-cranberry outline-none"
                 />
               </label>
@@ -304,7 +342,10 @@ export function WishlistBuilderView({
               <div className="md:col-span-3">
                 <button
                   type="submit"
-                  disabled={busy || (!urlInput.trim() && !titleInput.trim())}
+                  disabled={
+                    busy ||
+                    (!urlInput.trim() && !titleInput.trim() && !imageUrlInput.trim())
+                  }
                   className="btn-wax w-full px-5 py-2.5 rounded-full font-label text-label-md disabled:opacity-55 cursor-pointer"
                 >
                   Add Wish
@@ -322,10 +363,33 @@ export function WishlistBuilderView({
                   className="w-full rounded-xl bg-light-surface-container-low border border-light-outline-variant px-3.5 py-2 text-body-sm text-frost-ink placeholder:text-frost-muted/70 focus-visible:ring-2 focus-visible:ring-cranberry outline-none"
                 />
               </label>
+
+              {showImageField || (ogPreview && !activePreviewImage && !checkingOg) ? (
+                <label className="md:col-span-12 flex flex-col gap-1 app-panel-in">
+                  <span className="font-label text-label-sm text-frost-muted">
+                    Product Image Link (optional — right-click any product photo → Copy Image Address)
+                  </span>
+                  <input
+                    type="url"
+                    inputMode="url"
+                    value={imageUrlInput}
+                    onChange={(e) => {
+                      setImageUrlInput(e.target.value);
+                      setPreviewImgFailed(false);
+                    }}
+                    placeholder="https://cdn.example.com/product-photo.jpg"
+                    className="w-full rounded-xl bg-light-surface-container-low border border-light-outline-variant px-3.5 py-2 text-body-sm text-frost-ink placeholder:text-frost-muted/70 focus-visible:ring-2 focus-visible:ring-pine outline-none"
+                  />
+                </label>
+              ) : null}
             </form>
 
             {/* Live Budget Cap Gauge + OG Preview */}
-            <div className="rounded-xl bg-light-surface-container-low border border-light-outline-variant/80 p-3.5 flex flex-col gap-3">
+            <div
+              className={`rounded-xl bg-light-surface-container-low border border-light-outline-variant/80 p-3.5 flex flex-col gap-3 ${
+                checkingOg ? "shimmer-scan" : ""
+              }`}
+            >
               {parsedInputPrice !== null && budgetNumeric ? (
                 <div className="flex items-center gap-3">
                   <div className="flex-1 h-1.5 rounded-full bg-light-surface-container-high overflow-hidden">
@@ -348,9 +412,9 @@ export function WishlistBuilderView({
 
               <div className="flex items-center justify-between gap-4">
                 <div className="flex items-center gap-3 min-w-0">
-                  {ogPreview || liveDomain ? (
+                  {activePreviewImage || ogPreview || liveDomain ? (
                     <StoreWishThumbnail
-                      image={ogPreview?.image}
+                      image={activePreviewImage}
                       domain={ogPreview?.domain ?? liveDomain}
                       title={ogPreview?.title || liveDomain || "Store Preview"}
                       broken={previewImgFailed}
@@ -377,14 +441,24 @@ export function WishlistBuilderView({
                       }`}
                     >
                       {previewError ||
-                        (ogPreview && !ogPreview.image
-                          ? `Verified ${ogPreview.domain ?? liveDomain} link · storefront hides product image`
+                        (ogPreview && !activePreviewImage
+                          ? `${ogPreview.domain ?? liveDomain} blocked auto-photo · paste an image URL above if desired`
                           : urlInput.trim()) ||
-                        "Paste any store link to preview the item photo and title automatically."}
+                        "Paste any store link or direct image URL to preview automatically."}
                     </p>
                   </div>
                 </div>
                 <div className="flex items-center gap-2 shrink-0">
+                  {!showImageField ? (
+                    <button
+                      type="button"
+                      onClick={() => setShowImageField(true)}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-white border border-light-outline-variant font-label text-[11px] text-frost-secondary hover:text-frost-ink cursor-pointer"
+                    >
+                      <ImagePlus className="w-3 h-3" aria-hidden="true" />
+                      <span>Photo URL</span>
+                    </button>
+                  ) : null}
                   {urlInput.trim() ? (
                     <button
                       type="button"
@@ -424,16 +498,27 @@ export function WishlistBuilderView({
             <section className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               {workspace.myWishlist.map((item) => {
                 const isTopPick = item.priority === "must";
+                const resolvedCardImage =
+                  (item.previewImage && !isLikelyLogoOrIconUrl(item.previewImage)
+                    ? item.previewImage
+                    : null) ||
+                  hydratedImages[item.id] ||
+                  null;
+                const safeLink = safeExternalHref(item.productUrl);
+                const isEditingPhoto = editingPhotoId === item.id;
                 return (
-                  <article
+                  <TiltCard
                     key={item.id}
+                    glowTone={isTopPick ? "gold" : "pine"}
+                    intensity={4}
+                    lift={3}
                     className={`surface-elevated rounded-2xl p-4 flex flex-col justify-between gap-3 transition-colors ${
-                      isTopPick ? "border-gold-warm/50" : ""
+                      isTopPick ? "border-gold-warm/60 ring-1 ring-gold-warm/20" : ""
                     }`}
                   >
                     <div className="flex items-start gap-3.5">
                       <StoreWishThumbnail
-                        image={item.previewImage || hydratedImages[item.id] || null}
+                        image={resolvedCardImage}
                         domain={item.previewDomain}
                         title={item.title}
                         broken={Boolean(brokenImgIds[item.id])}
@@ -480,10 +565,55 @@ export function WishlistBuilderView({
                       </div>
                     </div>
 
-                    <div className="flex items-center justify-between pt-2.5 border-t border-light-outline-variant/60">
-                      {item.productUrl ? (
+                    {isEditingPhoto ? (
+                      <form
+                        onSubmit={async (e) => {
+                          e.preventDefault();
+                          await onUpdateWishImage(
+                            item.id,
+                            editingPhotoVal.trim() || null
+                          );
+                          setBrokenImgIds((prev) => ({
+                            ...prev,
+                            [item.id]: false,
+                          }));
+                          setEditingPhotoId(null);
+                          setEditingPhotoVal("");
+                        }}
+                        className="flex gap-1.5 pt-1"
+                      >
+                        <input
+                          type="url"
+                          value={editingPhotoVal}
+                          onChange={(e) => setEditingPhotoVal(e.target.value)}
+                          placeholder="Paste direct image URL…"
+                          className="flex-1 min-w-0 rounded-lg bg-light-surface-container-low border border-light-outline-variant px-2.5 py-1 text-body-sm text-frost-ink outline-none focus-visible:ring-2 focus-visible:ring-pine"
+                          autoFocus
+                        />
+                        <button
+                          type="submit"
+                          disabled={busy}
+                          className="px-2.5 py-1 rounded-lg bg-pine text-white font-label text-[11px] cursor-pointer"
+                        >
+                          Save
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setEditingPhotoId(null);
+                            setEditingPhotoVal("");
+                          }}
+                          className="px-2 py-1 rounded-lg bg-light-surface-container font-label text-[11px] text-frost-muted cursor-pointer"
+                        >
+                          Cancel
+                        </button>
+                      </form>
+                    ) : null}
+
+                    <div className="flex items-center justify-between gap-2 pt-2.5 border-t border-light-outline-variant/60">
+                      {safeLink ? (
                         <a
-                          href={item.productUrl}
+                          href={safeLink}
                           target="_blank"
                           rel="noopener noreferrer"
                           className="inline-flex items-center gap-1 font-label text-label-sm text-pine hover:underline"
@@ -496,16 +626,30 @@ export function WishlistBuilderView({
                           Custom item
                         </span>
                       )}
-                      <button
-                        type="button"
-                        disabled={busy}
-                        onClick={() => onDeleteWish(item.id)}
-                        className="font-label text-label-sm text-cranberry hover:underline cursor-pointer"
-                      >
-                        Remove
-                      </button>
+                      <div className="flex items-center gap-3">
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => {
+                            setEditingPhotoId(isEditingPhoto ? null : item.id);
+                            setEditingPhotoVal(resolvedCardImage ?? "");
+                          }}
+                          className="inline-flex items-center gap-1 font-label text-label-sm text-pine hover:underline cursor-pointer"
+                        >
+                          <ImagePlus className="w-3.5 h-3.5" aria-hidden="true" />
+                          <span>{resolvedCardImage ? "Photo" : "Add Photo"}</span>
+                        </button>
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => onDeleteWish(item.id)}
+                          className="font-label text-label-sm text-cranberry hover:underline cursor-pointer"
+                        >
+                          Remove
+                        </button>
+                      </div>
                     </div>
-                  </article>
+                  </TiltCard>
                 );
               })}
             </section>

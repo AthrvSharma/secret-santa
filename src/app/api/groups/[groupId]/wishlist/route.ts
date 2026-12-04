@@ -1,8 +1,8 @@
 import crypto from "node:crypto";
 import { getCurrentUser } from "@/lib/auth";
 import { getDb } from "@/lib/db";
-import { fetchLinkPreview } from "@/lib/link-preview";
-import { PriorityLevel } from "@/lib/types";
+import { fetchLinkPreview, validateDirectImageUrl } from "@/lib/link-preview";
+import { isLikelyLogoOrIconUrl, PriorityLevel } from "@/lib/types";
 import {
   checkRateLimit,
   noStoreJson,
@@ -34,6 +34,7 @@ export async function POST(
   const parsed = await parseJsonBody<{
     title?: string;
     productUrl?: string;
+    imageUrl?: string;
     priceText?: string;
     notes?: string;
     priority?: PriorityLevel;
@@ -80,8 +81,33 @@ export async function POST(
       }
       normalizedUrl = preview.normalizedUrl;
       previewTitle = preview.title;
-      previewImage = preview.image;
+      previewImage =
+        preview.image && !isLikelyLogoOrIconUrl(preview.image)
+          ? preview.image
+          : null;
       previewDomain = preview.domain;
+    }
+
+    const customImageRaw = (body.imageUrl ?? "").trim();
+    if (customImageRaw) {
+      const validatedImg = await validateDirectImageUrl(customImageRaw);
+      if (!validatedImg) {
+        return noStoreJson(
+          {
+            error:
+              "Product image URL must be a valid public http/https image link.",
+          },
+          { status: 400 }
+        );
+      }
+      previewImage = validatedImg;
+      if (!previewDomain) {
+        try {
+          previewDomain = new URL(validatedImg).hostname.replace(/^www\./i, "");
+        } catch {
+          // ignore
+        }
+      }
     }
 
     const title = (body.title ?? "").trim() || previewTitle || "";
@@ -141,6 +167,11 @@ export async function DELETE(
     return noStoreJson({ error: "Unauthorized" }, { status: 401 });
   }
 
+  const limit = checkRateLimit(`wishlist-del:${user.id}`, 40, 60_000);
+  if (!limit.allowed) {
+    return rateLimitResponse(limit.retryAfterSec);
+  }
+
   const { groupId } = await context.params;
   const { searchParams } = new URL(req.url);
   const itemId = searchParams.get("itemId");
@@ -174,10 +205,16 @@ export async function PATCH(
     return noStoreJson({ error: "Unauthorized" }, { status: 401 });
   }
 
+  const limit = checkRateLimit(`wishlist-patch:${user.id}`, 60, 60_000);
+  if (!limit.allowed) {
+    return rateLimitResponse(limit.retryAfterSec);
+  }
+
   const parsed = await parseJsonBody<{
     itemId?: string;
     claimedBySanta?: boolean;
     priority?: PriorityLevel;
+    imageUrl?: string | null;
   }>(req, 8 * 1024);
   if (!parsed.ok) return parsed.error;
 
@@ -189,6 +226,32 @@ export async function PATCH(
   }
 
   const db = await getDb();
+
+  if (body.imageUrl !== undefined) {
+    let nextImage: string | null = null;
+    const rawImg = (body.imageUrl ?? "").trim();
+    if (rawImg) {
+      const validated = await validateDirectImageUrl(rawImg);
+      if (!validated) {
+        return noStoreJson(
+          {
+            error:
+              "Product image URL must be a valid public http/https image link.",
+          },
+          { status: 400 }
+        );
+      }
+      nextImage = validated;
+    }
+    const res = await db.execute(
+      "UPDATE wishlist_items SET preview_image = $1 WHERE id = $2 AND group_id = $3 AND user_id = $4",
+      [nextImage, body.itemId, groupId, user.id]
+    );
+    if (res.rowCount === 0) {
+      return noStoreJson({ error: "Item not found" }, { status: 404 });
+    }
+    return noStoreJson({ ok: true, previewImage: nextImage });
+  }
 
   if (body.priority) {
     const validPriority: PriorityLevel =

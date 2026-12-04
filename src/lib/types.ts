@@ -35,6 +35,39 @@ export function parsePreferences(
   }
 }
 
+const IMAGE_EXT_RE = /\.(jpe?g|png|webp|avif|gif)$/i;
+const LOGO_OR_ICON_URL_RE =
+  /(?:app[-_]?icon|favicon|faviconv2|gstatic\.com\/favicon|apple-touch|mask-icon|brand[-_]?logo|site[-_]?logo|store[-_]?logo|logo[-_]?lite|discover_card|play[-_]?store|app[-_]?store|1x1|pixel|spacer|\bicon[-_]?\d+x\d+|\.ico(?:\?|$)|\.svg(?:\?|$)|(?:^|[/._-])logo(?:[/._-]|$))/i;
+
+/**
+ * Shared client+server detector for site favicons, brand logos, payment badges,
+ * and 1px trackers so storefront logos are never mistaken for actual product photos.
+ */
+export function isLikelyLogoOrIconUrl(rawUrl: string | null | undefined): boolean {
+  if (!rawUrl) return false;
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return false;
+  return LOGO_OR_ICON_URL_RE.test(trimmed);
+}
+
+/**
+ * Ensures links rendered into <a href> or <img src> are strictly http/https.
+ */
+export function safeExternalHref(rawUrl: string | null | undefined): string | null {
+  if (!rawUrl) return null;
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return null;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol === "http:" || parsed.protocol === "https:") {
+      return parsed.toString();
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
 /**
  * Extracts a clean human-readable gift title from a store product URL path
  * when external metadata scraping is unavailable or omitted.
@@ -52,7 +85,7 @@ export function deriveReadableGiftTitle(rawUrl: string): string | null {
       .map((s) => decodeURIComponent(s).trim())
       .filter(Boolean);
 
-    // Pick the most descriptive slug segment (skip generic route folders and SKU tokens)
+    // Pick the most descriptive slug segment (skip generic route folders and SKU/UUID tokens)
     const ignored = new Set([
       "p",
       "dp",
@@ -86,6 +119,17 @@ export function deriveReadableGiftTitle(rawUrl: string): string | null {
       "detail",
       "details",
       "ref",
+      "img",
+      "image",
+      "images",
+      "media",
+      "files",
+      "assets",
+      "cdn",
+      "static",
+      "original",
+      "large",
+      "thumb",
     ]);
 
     const idMarkers = new Set(["p", "dp", "gp", "ip", "itm", "pd", "pvid", "pid"]);
@@ -95,8 +139,19 @@ export function deriveReadableGiftTitle(rawUrl: string): string | null {
       if (idMarkers.has(prevSegment)) {
         continue;
       }
-      const clean = segments[i]
-        .replace(/\.(html?|php|aspx?)$/i, "")
+
+      const rawSeg = segments[i];
+      // Check UUIDs / opaque hex / opaque SKUs BEFORE turning hyphens into spaces
+      if (
+        /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(
+          rawSeg.replace(IMAGE_EXT_RE, "")
+        )
+      ) {
+        continue;
+      }
+
+      const clean = rawSeg
+        .replace(/\.(html?|php|aspx?|jpe?g|png|webp|avif|gif)$/i, "")
         .replace(/[_+]+/g, " ")
         .replace(/-/g, " ")
         .trim();
@@ -105,7 +160,7 @@ export function deriveReadableGiftTitle(rawUrl: string): string | null {
         singleToken &&
         (/^itm[a-z0-9]{5,}$/i.test(clean) ||
           /^(?=.*[a-z])(?=.*\d)[a-z0-9]{6,28}$/i.test(clean) ||
-          /^[a-f0-9-]{8,}$/i.test(clean) ||
+          /^[a-f0-9]{8,}$/i.test(clean) ||
           /^[a-z0-9]{10}$/i.test(clean) ||
           /^\d+$/.test(clean));
       if (

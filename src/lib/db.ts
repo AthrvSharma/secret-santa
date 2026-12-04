@@ -455,7 +455,8 @@ async function ensureAdminAccount(runner: DbQueryRunner): Promise<void> {
   const now = new Date().toISOString();
 
   if (!existingAdmin) {
-    const adminHash = await bcrypt.hash("admin1", 10);
+    const adminPassword = process.env.SANTA_ADMIN_PASSWORD?.trim() || "admin1";
+    const adminHash = await bcrypt.hash(adminPassword, 10);
     await runner.execute(
       `INSERT INTO users (id, name, email, password_hash, avatar_color, bio_preferences, token_version, created_at)
        VALUES ($1, $2, $3, $4, $5, $6, 1, $7)

@@ -111,6 +111,11 @@ export async function DELETE(
     return noStoreJson({ error: "Unauthorized" }, { status: 401 });
   }
 
+  const limit = checkRateLimit(`exclusion-del:${user.id}`, 60, 60_000);
+  if (!limit.allowed) {
+    return rateLimitResponse(limit.retryAfterSec);
+  }
+
   const { groupId } = await context.params;
   const { searchParams } = new URL(req.url);
   const ruleId = searchParams.get("ruleId");

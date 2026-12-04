@@ -1,8 +1,8 @@
 "use client";
 
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { Suspense, useEffect, useMemo, useRef, useState } from "react";
 import * as THREE from "three";
-import { Canvas, useFrame } from "@react-three/fiber";
+import { Canvas, useFrame, useThree } from "@react-three/fiber";
 import {
   ContactShadows,
   Environment,
@@ -13,40 +13,108 @@ import {
   OrbitControls,
   RoundedBox,
 } from "@react-three/drei";
-import { usePrefersReducedMotion } from "./KineticText";
-import { WebGLErrorBoundary, canUseWebGL } from "./WebGLErrorBoundary";
+import { WebGLErrorBoundary } from "./WebGLErrorBoundary";
+import {
+  DeviceCapability,
+  useDeviceCapability,
+  useViewportStage,
+} from "./three/useDeviceCapability";
 
 interface HeroScene3DProps {
   onInteract?: () => void;
+  scrollProgress?: number;
+  scrollProgressRef?: React.RefObject<number>;
   fallback: React.ReactNode;
 }
 
-const SPARKLE_SEEDS = Array.from({ length: 28 }, (_, i) => {
-  const angle = (i / 28) * Math.PI * 2;
-  const radius = 1.45 + ((i * 7) % 10) * 0.11;
+const SPARKLE_SEEDS = Array.from({ length: 32 }, (_, i) => {
+  const angle = (i / 32) * Math.PI * 2;
+  const radius = 1.42 + ((i * 7) % 10) * 0.11;
   const y = (((i * 13) % 17) - 8) * 0.14;
   const speed = 0.22 + ((i * 3) % 5) * 0.06;
   const scale = 0.02 + ((i * 5) % 4) * 0.008;
   return { angle, radius, y, speed, scale };
 });
 
-const SNOW_PARTICLES = Array.from({ length: 42 }, (_, i) => ({
-  x: (((i * 37) % 100) / 100 - 0.5) * 4.6,
-  y0: (((i * 53) % 100) / 100 - 0.5) * 3.0,
-  z: (((i * 19) % 100) / 100 - 0.5) * 3.2,
+const SNOW_PARTICLES = Array.from({ length: 48 }, (_, i) => ({
+  x: (((i * 37) % 100) / 100 - 0.5) * 4.8,
+  y0: (((i * 53) % 100) / 100 - 0.5) * 3.1,
+  z: (((i * 19) % 100) / 100 - 0.5) * 3.3,
   speed: 0.16 + ((i * 11) % 7) * 0.03,
   phase: (i * 0.7) % (Math.PI * 2),
-  scale: 0.016 + ((i * 5) % 4) * 0.006,
+  scale: 0.015 + ((i * 5) % 4) * 0.006,
 }));
 
-function SceneSnowParticles({ reduced }: { reduced: boolean }) {
+const BURST_SEEDS = Array.from({ length: 28 }, (_, i) => {
+  const theta = (i / 28) * Math.PI * 2 + (i % 3) * 0.25;
+  const phi = 0.35 + ((i * 17) % 10) * 0.085;
+  const speed = 1.15 + ((i * 13) % 7) * 0.18;
+  const isGold = i % 3 !== 0;
+  return {
+    dx: Math.sin(phi) * Math.cos(theta) * speed,
+    dy: Math.cos(phi) * speed * 1.15 + 0.5,
+    dz: Math.sin(phi) * Math.sin(theta) * speed,
+    scale: 0.026 + ((i * 5) % 4) * 0.008,
+    isGold,
+  };
+});
+
+function CameraArrivalRig({
+  reduced,
+  scrollProgress,
+  scrollProgressRef,
+}: {
+  reduced: boolean;
+  scrollProgress: number;
+  scrollProgressRef?: React.RefObject<number>;
+}) {
+  const { camera } = useThree();
+  const arrivalProgress = useRef(0);
+
+  useEffect(() => {
+    if (!reduced) {
+      camera.position.set(0, 0.72, 8.1);
+    }
+  }, [camera, reduced]);
+
+  useFrame((_, delta) => {
+    if (reduced) return;
+    arrivalProgress.current = Math.min(1, arrivalProgress.current + delta * 1.35);
+    const sp = scrollProgressRef?.current ?? scrollProgress;
+    const targetZ = 6.75 - sp * 0.45;
+    const targetY = 0.48 + sp * 0.38;
+    camera.position.z = THREE.MathUtils.damp(
+      camera.position.z,
+      targetZ,
+      3.8,
+      delta
+    );
+    camera.position.y = THREE.MathUtils.damp(
+      camera.position.y,
+      targetY,
+      3.8,
+      delta
+    );
+  });
+
+  return null;
+}
+
+function SceneSnowParticles({
+  reduced,
+  count,
+}: {
+  reduced: boolean;
+  count: number;
+}) {
   const meshRef = useRef<THREE.InstancedMesh>(null);
   const dummy = useMemo(() => new THREE.Object3D(), []);
+  const items = useMemo(() => SNOW_PARTICLES.slice(0, count), [count]);
 
   useFrame((state) => {
     if (!meshRef.current) return;
     const t = reduced ? 0 : state.clock.elapsedTime;
-    SNOW_PARTICLES.forEach((p, idx) => {
+    items.forEach((p, idx) => {
       const span = 3.2;
       const wrappedY = ((p.y0 - t * p.speed + span * 1.5) % span) - span / 2;
       dummy.position.set(
@@ -63,7 +131,7 @@ function SceneSnowParticles({ reduced }: { reduced: boolean }) {
   });
 
   return (
-    <instancedMesh ref={meshRef} args={[undefined, undefined, SNOW_PARTICLES.length]}>
+    <instancedMesh ref={meshRef} args={[undefined, undefined, items.length]}>
       <octahedronGeometry args={[1, 0]} />
       <meshStandardMaterial
         color="#FFFFFF"
@@ -76,8 +144,77 @@ function SceneSnowParticles({ reduced }: { reduced: boolean }) {
 }
 
 /**
+ * Radial 3D crystalline sparks emitted from the interior of the gift box when unboxed.
+ */
+function UnboxSparks({
+  opened,
+  reduced,
+}: {
+  opened: boolean;
+  reduced: boolean;
+}) {
+  const meshRef = useRef<THREE.InstancedMesh>(null);
+  const dummy = useMemo(() => new THREE.Object3D(), []);
+  const lifeRef = useRef(0);
+  const wasOpened = useRef(false);
+
+  useEffect(() => {
+    if (opened && !wasOpened.current) {
+      lifeRef.current = 0.001;
+    }
+    wasOpened.current = opened;
+  }, [opened]);
+
+  useFrame((_, delta) => {
+    if (!meshRef.current) return;
+    if (reduced || lifeRef.current <= 0) {
+      for (let i = 0; i < BURST_SEEDS.length; i++) {
+        dummy.scale.setScalar(0.0001);
+        dummy.updateMatrix();
+        meshRef.current.setMatrixAt(i, dummy.matrix);
+      }
+      meshRef.current.instanceMatrix.needsUpdate = true;
+      return;
+    }
+
+    lifeRef.current += delta * 1.15;
+    const t = lifeRef.current;
+    if (t >= 1.3) {
+      lifeRef.current = 0;
+    }
+
+    const fade = Math.max(0, 1 - t / 1.3);
+    BURST_SEEDS.forEach((s, i) => {
+      dummy.position.set(
+        s.dx * t - 0.25,
+        0.48 + s.dy * t - 0.85 * t * t,
+        s.dz * t
+      );
+      dummy.rotation.set(t * 4.5 + i, t * 3.2, i * 0.5);
+      dummy.scale.setScalar(Math.max(0.0001, s.scale * fade * 1.45));
+      dummy.updateMatrix();
+      meshRef.current!.setMatrixAt(i, dummy.matrix);
+    });
+    meshRef.current.instanceMatrix.needsUpdate = true;
+  });
+
+  return (
+    <instancedMesh ref={meshRef} args={[undefined, undefined, BURST_SEEDS.length]}>
+      <octahedronGeometry args={[1, 0]} />
+      <meshStandardMaterial
+        color="#FCE69E"
+        emissive="#F6B93B"
+        emissiveIntensity={1.6}
+        roughness={0.18}
+        metalness={0.85}
+      />
+    </instancedMesh>
+  );
+}
+
+/**
  * Custom GLSL Frost-Gold Aura Shader Ring sitting gently beneath the 3D gift stage.
- * Uses pure clamped inputs to guarantee zero NaN pixels in the HDR bloom composer.
+ * Uses pure clamped inputs to guarantee zero NaN pixels.
  */
 function FrostAuraShaderPlane({ hovered }: { hovered: boolean }) {
   const matRef = useRef<THREE.ShaderMaterial>(null);
@@ -105,7 +242,7 @@ function FrostAuraShaderPlane({ hovered }: { hovered: boolean }) {
 
   return (
     <mesh position={[0, -1.24, 0]} rotation={[-Math.PI / 2, 0, 0]}>
-      <planeGeometry args={[4.4, 4.4, 1, 1]} />
+      <planeGeometry args={[4.6, 4.6, 1, 1]} />
       <shaderMaterial
         ref={matRef}
         transparent
@@ -141,18 +278,25 @@ function FrostAuraShaderPlane({ hovered }: { hovered: boolean }) {
   );
 }
 
-function SparkleDustField({ active }: { active: boolean }) {
+function SparkleDustField({
+  active,
+  count,
+}: {
+  active: boolean;
+  count: number;
+}) {
   const groupRef = useRef<THREE.Group>(null);
+  const seeds = useMemo(() => SPARKLE_SEEDS.slice(0, count), [count]);
 
   useFrame((state, delta) => {
     if (!groupRef.current) return;
-    groupRef.current.rotation.y += delta * (active ? 0.32 : 0.12);
+    groupRef.current.rotation.y += delta * (active ? 0.36 : 0.13);
     groupRef.current.position.y = Math.sin(state.clock.elapsedTime * 0.9) * 0.06;
   });
 
   return (
     <group ref={groupRef}>
-      <Instances limit={SPARKLE_SEEDS.length}>
+      <Instances limit={seeds.length}>
         <octahedronGeometry args={[1, 0]} />
         <meshStandardMaterial
           color="#F6CE73"
@@ -161,7 +305,7 @@ function SparkleDustField({ active }: { active: boolean }) {
           roughness={0.2}
           metalness={0.8}
         />
-        {SPARKLE_SEEDS.map((s, idx) => (
+        {seeds.map((s, idx) => (
           <Instance
             key={idx}
             position={[
@@ -180,15 +324,22 @@ function SparkleDustField({ active }: { active: boolean }) {
 function AtelierGiftStage({
   onInteract,
   reduced,
+  capability,
+  scrollProgress,
+  scrollProgressRef,
 }: {
   onInteract?: () => void;
   reduced: boolean;
+  capability: DeviceCapability;
+  scrollProgress: number;
+  scrollProgressRef?: React.RefObject<number>;
 }) {
   const stageGroupRef = useRef<THREE.Group>(null);
   const lidGroupRef = useRef<THREE.Group>(null);
   const innerGlowRef = useRef<THREE.MeshStandardMaterial>(null);
   const innerLightRef = useRef<THREE.PointLight>(null);
   const keepsakeRef = useRef<THREE.Group>(null);
+  const haloRingRef = useRef<THREE.Mesh>(null);
   const hangtagRef = useRef<THREE.Group>(null);
   const envelopeGroupRef = useRef<THREE.Group>(null);
   const crystalRef = useRef<THREE.Mesh>(null);
@@ -212,6 +363,32 @@ function AtelierGiftStage({
     return s;
   }, []);
 
+  const ribbonTailGeos = useMemo(() => {
+    const leftCurve = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(-0.04, 0.2, 0.06),
+      new THREE.Vector3(-0.32, 0.16, 0.28),
+      new THREE.Vector3(-0.56, 0.05, 0.56),
+      new THREE.Vector3(-0.74, -0.08, 0.72),
+    ]);
+    const rightCurve = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(0.04, 0.2, 0.06),
+      new THREE.Vector3(0.28, 0.15, 0.34),
+      new THREE.Vector3(0.42, 0.06, 0.62),
+      new THREE.Vector3(0.54, -0.06, 0.76),
+    ]);
+    return {
+      left: new THREE.TubeGeometry(leftCurve, 28, 0.026, 8, false),
+      right: new THREE.TubeGeometry(rightCurve, 28, 0.026, 8, false),
+    };
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      ribbonTailGeos.left.dispose();
+      ribbonTailGeos.right.dispose();
+    };
+  }, [ribbonTailGeos]);
+
   useEffect(() => {
     document.body.style.cursor = hovered ? "pointer" : "auto";
     return () => {
@@ -224,9 +401,10 @@ function AtelierGiftStage({
     const t = state.clock.elapsedTime;
 
     if (stageGroupRef.current) {
-      // Gentle pointer-reactive spring tilt + organic levitation
-      const targetRotY = state.pointer.x * 0.24 - 0.32;
-      const targetRotX = -state.pointer.y * 0.12 + 0.16;
+      const sp = scrollProgressRef?.current ?? scrollProgress;
+      const scrollSpin = sp * 0.42;
+      const targetRotY = state.pointer.x * 0.26 - 0.32 + scrollSpin;
+      const targetRotX = -state.pointer.y * 0.13 + 0.16 - sp * 0.08;
       stageGroupRef.current.rotation.y = THREE.MathUtils.damp(
         stageGroupRef.current.rotation.y,
         targetRotY,
@@ -242,9 +420,9 @@ function AtelierGiftStage({
     }
 
     if (lidGroupRef.current) {
-      const targetLidY = opened ? 0.44 : hovered ? 0.1 : 0;
-      const targetLidRotZ = opened ? -0.18 : hovered ? -0.04 : 0;
-      const targetLidRotX = opened ? -0.14 : 0;
+      const targetLidY = opened ? 0.48 : hovered ? 0.11 : 0;
+      const targetLidRotZ = opened ? -0.2 : hovered ? -0.045 : 0;
+      const targetLidRotX = opened ? -0.16 : 0;
       lidGroupRef.current.position.y = THREE.MathUtils.damp(
         lidGroupRef.current.position.y,
         0.54 + targetLidY,
@@ -266,7 +444,7 @@ function AtelierGiftStage({
     }
 
     if (innerGlowRef.current) {
-      const targetEmissive = opened ? 1.8 : hovered ? 0.9 : 0.25;
+      const targetEmissive = opened ? 2.0 : hovered ? 0.95 : 0.25;
       innerGlowRef.current.emissiveIntensity = THREE.MathUtils.damp(
         innerGlowRef.current.emissiveIntensity,
         targetEmissive,
@@ -276,7 +454,7 @@ function AtelierGiftStage({
     }
 
     if (innerLightRef.current) {
-      const targetPower = opened ? 3.5 : hovered ? 1.4 : 0.3;
+      const targetPower = opened ? 3.8 : hovered ? 1.5 : 0.3;
       innerLightRef.current.intensity = THREE.MathUtils.damp(
         innerLightRef.current.intensity,
         targetPower,
@@ -286,33 +464,41 @@ function AtelierGiftStage({
     }
 
     if (keepsakeRef.current) {
-      const targetKeepsakeY = opened ? 0.62 : 0.25;
+      const targetKeepsakeY = opened ? 0.68 : 0.25;
       keepsakeRef.current.position.y = THREE.MathUtils.damp(
         keepsakeRef.current.position.y,
         targetKeepsakeY,
         6,
         delta
       );
-      keepsakeRef.current.rotation.y = Math.sin(t * 0.9) * 0.12;
+      keepsakeRef.current.rotation.y = Math.sin(t * 0.9) * 0.14;
+    }
+
+    if (haloRingRef.current) {
+      haloRingRef.current.rotation.z = t * 0.55;
+      const haloScale = opened ? 1 : 0.01;
+      haloRingRef.current.scale.setScalar(
+        THREE.MathUtils.damp(haloRingRef.current.scale.x, haloScale, 6, delta)
+      );
     }
 
     if (hangtagRef.current) {
       hangtagRef.current.rotation.z =
-        Math.sin(t * 1.8) * (hovered ? 0.1 : 0.04) - 0.14;
+        Math.sin(t * 1.8) * (hovered ? 0.12 : 0.045) - 0.14;
     }
 
     if (envelopeGroupRef.current) {
-      envelopeGroupRef.current.position.y = -0.14 + Math.sin(t * 1.4 + 0.8) * 0.05;
+      envelopeGroupRef.current.position.y = -0.14 + Math.sin(t * 1.4 + 0.8) * 0.055;
       envelopeGroupRef.current.rotation.z =
-        0.16 + Math.cos(t * 1.1) * 0.025 + (hovered ? 0.04 : 0);
+        0.16 + Math.cos(t * 1.1) * 0.025 + (hovered ? 0.05 : 0);
     }
 
     if (crystalRef.current) {
-      crystalRef.current.rotation.y = t * 0.35;
-      crystalRef.current.rotation.x = Math.sin(t * 0.5) * 0.22;
+      crystalRef.current.rotation.y = t * 0.38;
+      crystalRef.current.rotation.x = Math.sin(t * 0.5) * 0.24;
     }
     if (goldPrismRef.current) {
-      goldPrismRef.current.rotation.y = -t * 0.28;
+      goldPrismRef.current.rotation.y = -t * 0.3;
     }
   });
 
@@ -321,9 +507,22 @@ function AtelierGiftStage({
     onInteract?.();
   }
 
+  const snowCount =
+    capability === "high" ? 48 : capability === "medium" ? 32 : 18;
+  const sparkleCount =
+    capability === "high" ? 32 : capability === "medium" ? 22 : 12;
+
   return (
     <>
+      <CameraArrivalRig
+        reduced={reduced}
+        scrollProgress={scrollProgress}
+        scrollProgressRef={scrollProgressRef}
+      />
+
       <group ref={stageGroupRef} rotation={[0.16, -0.32, 0]}>
+        <UnboxSparks opened={opened} reduced={reduced} />
+
         {/* Main Luxury Pine-and-Ivory Wrapped Gift Parcel */}
         <Float
           speed={reduced ? 0 : 1.5}
@@ -366,8 +565,8 @@ function AtelierGiftStage({
               ref={innerLightRef}
               position={[0, 0.65, 0]}
               color="#FFD573"
-              intensity={opened ? 3.5 : 0.3}
-              distance={2.8}
+              intensity={opened ? 3.8 : 0.3}
+              distance={2.9}
             />
             <mesh position={[0, 0.44, 0]}>
               <boxGeometry args={[1.14, 0.18, 1.14]} />
@@ -375,13 +574,17 @@ function AtelierGiftStage({
                 ref={innerGlowRef}
                 color="#FFE599"
                 emissive="#F6B93B"
-                emissiveIntensity={opened ? 1.8 : 0.25}
+                emissiveIntensity={opened ? 2.0 : 0.25}
                 roughness={0.3}
               />
             </mesh>
 
             {/* Rising Brushed-Gold Keepsake Pass Inside Box (emerges when opened) */}
-            <group ref={keepsakeRef} position={[0, 0.25, 0.04]} rotation={[-0.12, 0.18, 0.06]}>
+            <group
+              ref={keepsakeRef}
+              position={[0, 0.25, 0.04]}
+              rotation={[-0.12, 0.18, 0.06]}
+            >
               <RoundedBox args={[0.78, 0.46, 0.045]} radius={0.025} smoothness={4} castShadow>
                 <meshPhysicalMaterial
                   color="#F9E3A6"
@@ -404,6 +607,16 @@ function AtelierGiftStage({
                   ]}
                 />
                 <meshStandardMaterial color="#9E1621" roughness={0.24} metalness={0.25} />
+              </mesh>
+              <mesh ref={haloRingRef} position={[0, 0.02, -0.02]} scale={0.01}>
+                <torusGeometry args={[0.48, 0.012, 12, 48]} />
+                <meshStandardMaterial
+                  color="#F7D77E"
+                  emissive="#D49B27"
+                  emissiveIntensity={0.85}
+                  metalness={0.88}
+                  roughness={0.18}
+                />
               </mesh>
             </group>
 
@@ -458,11 +671,7 @@ function AtelierGiftStage({
               </RoundedBox>
 
               {/* Lid Ribbon Bands */}
-              <RoundedBox
-                args={[1.48, 0.275, 0.22]}
-                radius={0.02}
-                smoothness={4}
-              >
+              <RoundedBox args={[1.48, 0.275, 0.22]} radius={0.02} smoothness={4}>
                 <meshPhysicalMaterial
                   color="#9E1621"
                   roughness={0.26}
@@ -471,11 +680,7 @@ function AtelierGiftStage({
                   clearcoat={0.5}
                 />
               </RoundedBox>
-              <RoundedBox
-                args={[0.22, 0.275, 1.48]}
-                radius={0.02}
-                smoothness={4}
-              >
+              <RoundedBox args={[0.22, 0.275, 1.48]} radius={0.02} smoothness={4}>
                 <meshPhysicalMaterial
                   color="#9E1621"
                   roughness={0.26}
@@ -485,7 +690,7 @@ function AtelierGiftStage({
                 />
               </RoundedBox>
 
-              {/* Sculpted 4-Loop Satin Bow + Brass Center Ring */}
+              {/* Sculpted 4-Loop Satin Bow + Flowing Ribbon Tails + Brass Center Ring */}
               <group position={[0, 0.22, 0]}>
                 {[0, Math.PI / 2, Math.PI, (Math.PI * 3) / 2].map((rot, idx) => (
                   <mesh
@@ -504,6 +709,24 @@ function AtelierGiftStage({
                     />
                   </mesh>
                 ))}
+                <mesh geometry={ribbonTailGeos.left} castShadow>
+                  <meshPhysicalMaterial
+                    color="#9E1621"
+                    roughness={0.26}
+                    sheen={0.75}
+                    sheenColor="#E6646E"
+                    clearcoat={0.45}
+                  />
+                </mesh>
+                <mesh geometry={ribbonTailGeos.right} castShadow>
+                  <meshPhysicalMaterial
+                    color="#9E1621"
+                    roughness={0.26}
+                    sheen={0.75}
+                    sheenColor="#E6646E"
+                    clearcoat={0.45}
+                  />
+                </mesh>
                 <mesh castShadow>
                   <sphereGeometry args={[0.11, 24, 24]} />
                   <meshPhysicalMaterial
@@ -514,6 +737,7 @@ function AtelierGiftStage({
                     metalness={0.62}
                   />
                 </mesh>
+
                 {/* Sculpted Dangling Brushed-Brass Atelier Hangtag */}
                 <group ref={hangtagRef} position={[0.42, -0.05, 0.48]} rotation={[0.18, 0.35, -0.14]}>
                   <mesh position={[0, 0.13, 0]}>
@@ -576,11 +800,9 @@ function AtelierGiftStage({
               clearcoat={0.1}
             />
           </RoundedBox>
-          {/* Gold Border Trim */}
           <RoundedBox args={[1.2, 0.84, 0.035]} radius={0.035} smoothness={4}>
             <meshStandardMaterial color="#D49B27" metalness={0.85} roughness={0.25} />
           </RoundedBox>
-          {/* Glossy Crimson Wax Seal Medallion */}
           <mesh position={[0, 0.02, 0.045]} rotation={[Math.PI / 2, 0, 0]} castShadow>
             <cylinderGeometry args={[0.19, 0.21, 0.045, 36]} />
             <meshPhysicalMaterial
@@ -590,7 +812,6 @@ function AtelierGiftStage({
               clearcoatRoughness={0.12}
             />
           </mesh>
-          {/* Embossed Gold Crest Ring & 3D Star Seal on Wax Seal */}
           <mesh position={[0, 0.02, 0.072]}>
             <torusGeometry args={[0.12, 0.015, 16, 36]} />
             <meshStandardMaterial
@@ -675,8 +896,8 @@ function AtelierGiftStage({
           </mesh>
         </Float>
 
-        <SparkleDustField active={hovered || opened} />
-        <SceneSnowParticles reduced={reduced} />
+        <SparkleDustField active={hovered || opened} count={sparkleCount} />
+        <SceneSnowParticles reduced={reduced} count={snowCount} />
       </group>
 
       <FrostAuraShaderPlane hovered={hovered || opened} />
@@ -693,26 +914,15 @@ function AtelierGiftStage({
   );
 }
 
-export function HeroScene3D({ onInteract, fallback }: HeroScene3DProps) {
+export function HeroScene3D({
+  onInteract,
+  scrollProgress = 0,
+  scrollProgressRef,
+  fallback,
+}: HeroScene3DProps) {
   const containerRef = useRef<HTMLDivElement>(null);
-  const reduced = usePrefersReducedMotion();
-  const [webglReady, setWebglReady] = useState(false);
-  const [inView, setInView] = useState(true);
-
-  useEffect(() => {
-    setWebglReady(canUseWebGL());
-  }, []);
-
-  useEffect(() => {
-    const el = containerRef.current;
-    if (!el || typeof IntersectionObserver === "undefined") return;
-    const obs = new IntersectionObserver(
-      ([entry]) => setInView(entry.isIntersecting),
-      { threshold: 0.05 }
-    );
-    obs.observe(el);
-    return () => obs.disconnect();
-  }, []);
+  const { capability, webglReady, reduced, dpr } = useDeviceCapability();
+  const { inView } = useViewportStage(containerRef, { eager: true });
 
   if (!webglReady) {
     return <>{fallback}</>;
@@ -725,83 +935,97 @@ export function HeroScene3D({ onInteract, fallback }: HeroScene3DProps) {
       style={{ touchAction: "pan-y" }}
     >
       <WebGLErrorBoundary fallback={fallback}>
-        <Canvas
-          shadows="percentage"
-          dpr={[1, 2]}
-          frameloop={inView && !reduced ? "always" : "demand"}
-          camera={{ position: [0, 0.48, 6.75], fov: 28 }}
-          gl={{
-            alpha: true,
-            antialias: true,
-            powerPreference: "high-performance",
-          }}
+        <Suspense
+          fallback={
+            <div className="w-full h-full flex items-center justify-center opacity-85">
+              {fallback}
+            </div>
+          }
         >
-          <ambientLight intensity={0.48} />
-          <directionalLight
-            position={[-4, 7, 5]}
-            intensity={2.1}
-            color="#FFF7E8"
-            castShadow
-          />
-          <directionalLight
-            position={[5, 2, -4]}
-            intensity={1.1}
-            color="#CBE4FA"
-          />
+          <Canvas
+            shadows={capability === "low" ? false : "percentage"}
+            dpr={dpr}
+            frameloop={inView && !reduced ? "always" : "demand"}
+            camera={{ position: [0, 0.48, 6.75], fov: 28 }}
+            gl={{
+              alpha: true,
+              antialias: true,
+              powerPreference: "high-performance",
+            }}
+          >
+            <ambientLight intensity={0.48} />
+            <directionalLight
+              position={[-4, 7, 5]}
+              intensity={2.1}
+              color="#FFF7E8"
+              castShadow={capability !== "low"}
+            />
+            <directionalLight
+              position={[5, 2, -4]}
+              intensity={1.1}
+              color="#CBE4FA"
+            />
 
-          <Environment resolution={256}>
-            <Lightformer
-              form="rect"
-              intensity={2.4}
-              color="#FFF5DF"
-              position={[-5, 5, 4]}
-              scale={[8, 6, 1]}
-              target={[0, 0, 0]}
-            />
-            <Lightformer
-              form="rect"
-              intensity={2.2}
-              color="#CFE8FF"
-              position={[6, 2, -5]}
-              scale={[3, 8, 1]}
-              target={[0, 0, 0]}
-            />
-            <Lightformer
-              form="circle"
-              intensity={1.6}
-              color="#FFFFFF"
-              position={[0, 7, 1]}
-              scale={[5, 5, 1]}
-              target={[0, 0, 0]}
-            />
-            <Lightformer
-              form="rect"
-              intensity={2.0}
-              color="#FFF4DA"
-              position={[0, 1.5, 6]}
-              scale={[10, 6, 1]}
-              target={[0, 0, 0]}
-            />
-          </Environment>
+            <Environment resolution={capability === "low" ? 128 : 256}>
+              <Lightformer
+                form="rect"
+                intensity={2.4}
+                color="#FFF5DF"
+                position={[-5, 5, 4]}
+                scale={[8, 6, 1]}
+                target={[0, 0, 0]}
+              />
+              <Lightformer
+                form="rect"
+                intensity={2.2}
+                color="#CFE8FF"
+                position={[6, 2, -5]}
+                scale={[3, 8, 1]}
+                target={[0, 0, 0]}
+              />
+              <Lightformer
+                form="circle"
+                intensity={1.6}
+                color="#FFFFFF"
+                position={[0, 7, 1]}
+                scale={[5, 5, 1]}
+                target={[0, 0, 0]}
+              />
+              <Lightformer
+                form="rect"
+                intensity={2.0}
+                color="#FFF4DA"
+                position={[0, 1.5, 6]}
+                scale={[10, 6, 1]}
+                target={[0, 0, 0]}
+              />
+            </Environment>
 
-          <AtelierGiftStage onInteract={onInteract} reduced={reduced} />
+            <AtelierGiftStage
+              onInteract={onInteract}
+              reduced={reduced}
+              capability={capability}
+              scrollProgress={scrollProgress}
+              scrollProgressRef={scrollProgressRef}
+            />
 
-          <OrbitControls
-            makeDefault
-            enableZoom={false}
-            enablePan={false}
-            enableDamping
-            dampingFactor={0.08}
-            minPolarAngle={Math.PI / 3.2}
-            maxPolarAngle={Math.PI / 1.95}
-            minAzimuthAngle={-Math.PI / 2.6}
-            maxAzimuthAngle={Math.PI / 2.6}
-          />
-        </Canvas>
+            <OrbitControls
+              makeDefault
+              enableZoom={false}
+              enablePan={false}
+              enableDamping
+              dampingFactor={0.08}
+              minPolarAngle={Math.PI / 3.2}
+              maxPolarAngle={Math.PI / 1.95}
+              minAzimuthAngle={-Math.PI / 2.6}
+              maxAzimuthAngle={Math.PI / 2.6}
+            />
+          </Canvas>
+        </Suspense>
       </WebGLErrorBoundary>
 
       <div className="pointer-events-none absolute bottom-2 left-1/2 -translate-x-1/2 px-3.5 py-1 rounded-full bg-white/85 border border-light-outline-variant/80 text-[11.5px] font-medium text-frost-secondary shadow-xs whitespace-nowrap">
-        Drag to rotate · Click parcel to peek
+        Drag to rotate · Click parcel to unbox
       </div>
     </div>
   );
